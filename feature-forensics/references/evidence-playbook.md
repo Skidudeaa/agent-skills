@@ -11,11 +11,12 @@ ROOT=$(git rev-parse --show-toplevel)
 git status --short
 git branch --show-current
 git remote -v
+git worktree list
 git log -n 30 --date=iso-strict \
   --format='%h %ad %an <%ae> %d %s'
 ```
 
-Record what history is actually available: local branches, remote-tracking refs, tags, stashes, reflogs, transcript roots, retention limits, and missing periods. Existing remote-tracking refs are evidence; fetch only when freshness matters and network/ref mutation is allowed.
+Record what history is actually available: local branches, remote-tracking refs, tags, stashes, reflogs, worktrees, transcript roots, retention limits, and missing periods. Check every sibling worktree for uncommitted feature work (`git -C <worktree> status --short`); a parallel agent's dirty worktree is invisible to every ref-walking command below. Existing remote-tracking refs are evidence; fetch only when freshness matters and network/ref mutation is allowed.
 
 Search current code from the live entry point outward. Prefer the repository's search/index tool; a portable fallback is:
 
@@ -138,7 +139,7 @@ claude --resume
 claude -r <session-id-or-name>
 ```
 
-Claude Code's documented local transcript root is `~/.claude/projects/`; subagent JSONL files live under the matching session's `subagents/` directory. Default cleanup can remove older transcripts, so record the earliest/latest matching session and any retention gap.
+Claude Code's documented local transcript root is `~/.claude/projects/`; each project directory is named by munged working directory (`/root/myrepo` → `-root-myrepo`), so scope the search to the matching project directory before sweeping all projects. Subagent JSONL files live under the matching session's `<session-id>/subagents/` directory. Default cleanup can remove older transcripts, so record the earliest/latest matching session and any retention gap.
 
 ```bash
 rg -l -i -F -e "$ROOT" -e 'EXACT_ANCHOR' -e 'OLD_ALIAS' \
@@ -151,7 +152,7 @@ rg -l -i -F -e "$ROOT" -e 'EXACT_ANCHOR' -e 'OLD_ALIAS' \
 codex resume
 ```
 
-Resolve `CODEX_HOME` from the environment/config; the default is commonly `~/.codex`. Inspect only paths that exist for the installed version, such as `history.jsonl`, `sessions/`, and `archived_sessions/`. Do not assume a layout without checking.
+Resolve `CODEX_HOME` from the environment/config; the default is commonly `~/.codex`. Inspect only paths that exist for the installed version, such as `history.jsonl` (prompt history) and `sessions/` or `archived_sessions/` (full transcripts, commonly `sessions/YYYY/MM/DD/rollout-<timestamp>-<uuid>.jsonl`). Do not assume a layout without checking.
 
 ```bash
 CODEX_ROOT=${CODEX_HOME:-$HOME/.codex}

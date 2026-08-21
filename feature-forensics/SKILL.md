@@ -16,7 +16,7 @@ This is recovery, not prevention. Do not add manifests, hooks, checkpoints, perm
 - Existing feature: run the fast pass before editing. Greenfield feature: this skill does not apply.
 - First pass is read-only. Do not checkout, reset, revert, cherry-pick, or edit until the dossier identifies a repair baseline.
 - Search the repository's actual history and available session history. Do not ask the user to reconstruct history that the tools can recover.
-- Do not stop at the current branch, current path, current name, recent commits, or main-agent transcript.
+- Do not stop at the current branch, current worktree, current path, current name, recent commits, or main-agent transcript.
 - Separate fact from inference. Unknown rationale stays `UNKNOWN`.
 - A commit message or agent claim is not proof that a state worked.
 - Record author, committer, agent, model, tool version, and architecture only when explicit in evidence. Never infer a model from date or provider.
