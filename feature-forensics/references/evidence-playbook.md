@@ -187,6 +187,16 @@ rg -l -i -F -e 'EXACT_ANCHOR' -e 'OLD_ALIAS' \
   --glob 'wire.jsonl' "$FORENSICS_KIMI_SESSIONS"
 ```
 
+### Antigravity CLI (agy)
+
+Conversations live under `~/.gemini/antigravity-cli/` (the official native install uses the real `~`; the unofficial community snap remaps `~` to `~/snap/antigravity-cli/common`, so point `AGY_HOME` there for snap data). `conversation_summaries.db` maps conversation id → title, `workspace_uris`, timestamps and `parent_conversation_id` (subagents); `conversations/<id>.db` holds steps whose `step_payload` is a protobuf blob containing user turns and tool calls as plain text; `history.jsonl` is prompt/slash-command history with `workspace` and `conversationId` (a lead to intent, not proof of execution); `brain/<id>/` holds per-conversation artifacts. Open the databases read-only. [`scripts/search-agy-sessions.py`](../scripts/search-agy-sessions.py) does this and needs only `python3`:
+
+```bash
+python3 <skill-dir>/scripts/search-agy-sessions.py 'EXACT_ANCHOR' 'OLD_ALIAS'
+```
+
+If agy runs from the community snap (`command -v agy` → `/snap/bin/agy`), its strict sandbox ships no `rg`, `sqlite3` or `jq`, and blocks hidden directories in the real home (`/root/.claude`, `/root/.codex`, `/root/.gemini`). Replace `rg -l -i -F -e A -e B --glob '*.jsonl' DIR` with `grep -rIl -i -F -e A -e B --include='*.jsonl' DIR`. When another agent's transcripts are unreadable from the sandbox, record that as a coverage gap rather than evidence of absence; the user can run the search outside the snap. Gemini CLI transcripts, when readable, are `~/.gemini/tmp/<project>/chats/session-*.jsonl`.
+
 ### Other evidence sources
 
 When local sessions are absent or incomplete, search existing `JOURNAL.md`, project instructions/memory, design docs, terminal history, saved patches, editor local history, CI logs, deployment logs, and remote issue/PR discussions through the available provider tool. Label their coverage and reliability.

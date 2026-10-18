@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Read-only search of Antigravity CLI (agy) conversations for feature anchors.
+
+Usage: python3 search-agy-sessions.py ANCHOR [ANCHOR ...]
+Prints conversation id, step index, (title, workspaces, last modified, parent) and a
+printable window around the first case-insensitive hit per step. Step payloads are
+protobuf blobs, so the window is raw text with binary runs collapsed to spaces.
+Root: $AGY_HOME or ~/.gemini/antigravity-cli (inside the snap, ~ is the snap's HOME).
+"""
+import glob
+import os
+import re
+import sqlite3
+import sys
+
+
+def ro(path: str) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+
+def main(anchors: list[bytes]) -> None:
+    root = os.environ.get("AGY_HOME") or os.path.expanduser("~/.gemini/antigravity-cli")
+    summaries = f"{root}/conversation_summaries.db"
+    if not os.path.exists(summaries):
+        sys.exit(f"no Antigravity data at {root}; set AGY_HOME")
+    meta = {r[0]: r[1:] for r in ro(summaries).execute(
+        "select conversation_id, title, workspace_uris, last_modified_time,"
+        " parent_conversation_id from conversation_summaries")}
+    for db in sorted(glob.glob(f"{root}/conversations/*.db")):
+        cid = os.path.basename(db)[:-3]
+        for idx, payload in ro(db).execute("select idx, step_payload from steps order by idx"):
+            low = (payload or b"").lower()
+            for a in anchors:
+                i = low.find(a)
+                if i >= 0:
+                    window = re.sub(rb"[^\x20-\x7e]+", b" ", payload[max(0, i - 200):i + 300])
+                    print(cid, idx, meta.get(cid, ("?",)), "\n   ", window.decode(), "\n")
+                    break
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    main([a.lower().encode() for a in sys.argv[1:]])
