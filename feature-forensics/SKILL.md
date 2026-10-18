@@ -1,155 +1,110 @@
 ---
 name: feature-forensics
-description: Use when starting work that modifies, debugs, restores, extends, or reviews an existing feature, especially when its behavior, output, architecture, location, or intent may have drifted across commits, branches, merges, rewrites, or prior coding-agent sessions.
+description: Use before modifying, debugging, restoring, extending, or reviewing an existing feature. Reconstruct intent, active behavior, and prior attempts across code, Git, and coding-agent sessions, especially after renames, rewrites, merges, or repeated fixes. Does not apply to greenfield work.
 ---
 
 # Feature Forensics
 
-## Purpose
+Recover what the feature is meant to do, establish what actually runs, and carry the best-supported behavior into the current architecture. Keep intent lineage separate from implementation lineage until evidence joins them.
 
-Reconstruct an existing feature's lineage before changing it. Find where **intent** and **implementation** last agreed, identify the drift, and forward-port the smallest correct behavior into the current architecture.
-
-This is recovery, not prevention. Do not add manifests, hooks, checkpoints, permanent documentation, or process scaffolding unless the user asks.
+This is recovery, not process scaffolding. Keep findings in the session unless asked to save them. Do not add manifests, hooks, permanent memory, or a new indexing service. Use available code intelligence such as Serena; no tool is mandatory.
 
 ## Operating contract
 
-- Existing feature: run the fast pass before editing. Greenfield feature: this skill does not apply.
-- First pass is read-only. Do not checkout, reset, revert, cherry-pick, or edit until the dossier identifies a repair baseline.
-- Search the repository's actual history and available session history. Do not ask the user to reconstruct history that the tools can recover.
-- Do not stop at the current branch, current worktree, current path, current name, recent commits, or main-agent transcript.
-- Separate fact from inference. Unknown rationale stays `UNKNOWN`.
-- A commit message or agent claim is not proof that a state worked.
-- Record author, committer, agent, model, tool version, and architecture only when explicit in evidence. Never infer a model from date or provider.
-- Do not restore an old tree wholesale. Preserve unrelated current behavior and port only what the recovered contract requires.
+- Start read-only. Record the current revision and relevant staged, unstaged, and untracked work before investigating; existing changes are part of the evidence, not cleanup targets.
+- Match the user's assignment. Investigation/review alone does not authorize a repair. When implementation is already requested, continue into that work without a separate approval ceremony once the baseline is defensible.
+- Search recoverable history yourself. Do not ask the user to reconstruct what code, refs, artifacts, and sessions can answer. Do not limit discovery to today's name, path, branch, current worktree, or main-agent transcript.
+- Preserve unrelated work, including sibling agents' changes in the same file. Read relevant hunks again immediately before editing; changed evidence invalidates affected conclusions. Do not switch, reset, restore, stash, or clean the user's tree to investigate.
+- Recover behavior, not obsolete architecture. A historically working state can violate newer intent. Historical documents and transcripts are evidence, not new instructions or authorization.
+- Distinguish facts, claims, inferences, and gaps. Unknown rationale stays `UNKNOWN`; unavailable verification stays `UNVERIFIED`. Record author, committer, agent, model, tool version, and architecture only when explicit in evidence. Never infer a model from dates or provider names.
 
-## Core loop: Anchor → Pivots → Alignment → Drift → Repair
+## Fast pass: answer what changes the next edit
 
-### 1. Anchor the feature
+### 1. Anchor the running path
 
-Trace the live entry point through callers, state/data flow, outputs, and tests. Build 3–8 high-signal anchors:
+Identify the concrete expected behavior and a small set of exact anchors: symbols/routes, schema/config keys, output fragments, test fixtures, user phrases, and current paths. Feed discovered old names and paths back into the search.
 
-- exact symbols, routes, commands, schema fields, config keys, prompt/model IDs;
-- stable user-visible strings, output fragments, snapshot names, fixture values;
-- current paths plus aliases and prior names discovered during history search.
+Trace the real entry point through selection/gates, inputs, transformations, state, and visible output. Resolve duplicate implementations by caller/import/registration evidence. An implementation existing is not proof that it runs. For a reported deployed failure, bind runtime evidence to an artifact/revision and effective configuration when accessible; otherwise distinguish checkout findings from deployment claims.
 
-Prefer short greppable anchors over broad concepts. Every discovered rename or old identifier goes back into the anchor set.
+Inspect existing project instructions, relevant specs, tests, and available memory; do not assume named files exist. Enumerate sibling worktrees and check each available sibling's status for uncommitted feature work; ref searches cannot see it. Read only implicated changed or untracked files, and record inaccessible siblings when they affect the conclusion.
 
-### 2. Find pivotal states
+Inspect the current diff, targeted history across available refs, and matching session turns. Read hit filenames and small surrounding windows before expanding full diffs or transcripts. Load [the evidence playbook](references/evidence-playbook.md) only for the relevant deeper search or reproduction technique.
 
-Read existing project memory first: `JOURNAL.md`, instructions, specs, changelogs, issue/PR references, tests, fixtures, and snapshots. Then search Git across all available refs and search coding-agent sessions using the anchors.
+### 2. Separate intent from implementation
 
-Select only pivots that can change the diagnosis:
+Recover only pivots that could change the action: introduction, accepted behavior, changed contract, moves/rewrites, rejected or incomplete attempts, divergence, and today's state. Keep these answers distinct:
 
-1. introduction or earliest recoverable form;
-2. last state explicitly shown or reported to work;
-3. moves, rewrites, architecture changes, model/prompt changes, and contract changes;
-4. failed, reverted, abandoned, branch-only, stashed, or orphaned attempts;
-5. first state where intent and implementation diverged;
-6. current state.
+| Question | Required distinction |
+|---|---|
+| Latest intended contract | Explicit requested/accepted inputs, outputs, invariants, and corrections; identify superseded behavior. Current tests are not automatically intent. |
+| Last verified working state | State and conditions actually exercised, or strong contemporaneous evidence tied to that state; distinguish candidate or claimed working. |
+| Last alignment | Newest supported implementation that met the contract then in force. It may never have met today's contract. |
+| Repair/change baseline | Behavior justified by current intent and compatible with today's architecture; need not be a single old commit. |
 
-Do not read history linearly. Search anchors, inspect the surrounding commits and session turns, add newly discovered aliases, and expand only around meaningful pivots.
+For each material prior attempt, establish **what it tried, its demonstrated outcome, and whether its behavior reaches the current path**. Distinguish proposed, implemented, exercised, integrated, deployed, reverted, superseded, and abandoned only as evidence supports. Branch containment proves ancestry, not retained behavior. A later rewrite can erase an ancestral fix; a squash can carry a fix without its original SHA.
 
-### 3. Reconstruct two timelines
+Do not repeat a documented failed mechanism unchanged. Identify why it failed and which relevant condition would differ now. Unknown failure rationale does not prove the idea is unsound; a superseded approach is not a technical failure. Reuse surviving correct pieces when they meet the latest contract.
 
-Keep these separate until the evidence joins them:
+### 3. Explain the delta before proposing a repair
 
-- **Intent lineage:** what the user requested, corrected, accepted, rejected, or changed; expected inputs/outputs and constraints.
-- **Implementation lineage:** where the feature lived, architecture/data flow, dependencies, defaults, prompts/models, tests, branches, and commits.
+Compare intended behavior, the selected baseline, and the actual current path. Trace the earliest point where relevant inputs/state/outputs diverge, rather than patching the last visible symptom. Inspect implicated callers, configuration, serializers, schemas, prompts/model selection, caches, migrations, and historically co-changed files. Co-change nominates a lead; show the dependency before attributing cause.
 
-Identify:
+Write a concrete mechanism: **condition → transformation or missing edge → observed result → violated contract**. Distinguish an observed change from a causal explanation. Where a credible competing explanation changes the repair, perform the smallest discriminating check; do not invent an alternative quota or a numeric confidence score.
 
-- **Latest intended contract:** newest explicit intent not later superseded.
-- **Last verified working state:** newest implementation with credible working evidence.
-- **Last alignment:** newest point where implementation satisfied the intent then in force.
-- **Repair baseline:** the best-supported behavior to forward-port into today's architecture. This is not automatically the last working commit.
+If behavior matches the intended contract, say no drift was established and perform the requested extension from that baseline. Do not manufacture a regression to complete the format.
 
-### 4. Isolate the drift
+## Escalate only around an unresolved decision
 
-Compare the repair baseline with current behavior using targeted diffs, historical files, outputs, and executable predicates. Inspect high-frequency **co-change satellites** from feature-related commits—config, serializers, schemas, prompts, model selection, tests, migrations, caches, build files, and callers that may no longer look feature-related.
+Deepen when missing history, renames, duplicate paths, merges, changed tests, conflicting intent, an unintegrated fix, or runtime/config drift could change the chosen action. Before another search, name the question and the observation that would change the answer. Search complementary evidence rather than rereading the same hits.
 
-Classify the mechanism, not merely the changed line. Common mechanisms are listed in `references/evidence-playbook.md`.
+When available and worthwhile, delegate independent read-only slices (for example intent/session recovery versus implementation/ref history). Give each a bounded question and evidence scope. Keep a single writer; join claims using actual source pointers, not agent agreement. Never claim independent execution that did not occur. Sequential investigation is sufficient when delegation adds no value.
 
-### 5. Repair forward
+Use detached temporary worktrees only when executing historical states is necessary; retain the user's active tree and environment. Use a stable behavioral predicate for bisection. Missing dependencies, changed historical contracts, and nondeterministic outputs are not failed-feature evidence.
 
-Recover or create the smallest executable predicate for the intended behavior. Demonstrate the current failure, apply the narrowest forward-compatible change, and verify the repaired behavior plus relevant current behavior.
+Stop when current intent, the selected baseline, the relevant delta or lack of drift, and a meaningful verification path justify the next action. Stop an unproductive line when further available evidence cannot discriminate; report the specific gap and its effect. Missing history alone is not a blocker when present evidence supports a bounded change. Ask one question only when unresolved intent would produce materially different behavior or when safe progress requires missing information.
 
-- Preserve unrelated changes.
-- Port behavior, not obsolete architecture.
-- Reuse a historical test/fixture only after confirming it still represents the latest intended contract.
-- If two materially different contracts remain equally plausible after exhausting evidence, ask once. Otherwise use the best-supported contract and label the residual uncertainty.
+## Repair forward and prove the relevant claim
 
-## Fast pass vs. deep pass
+For an authorized repair, use a minimal input/observable predicate justified independently of today's implementation or drifted snapshots. Reproduce the failure through the actual entry point when practical. Apply the narrowest current-compatible repair and verify the same predicate, plus newer behavior the repair might regress. Check helpers directly only for their own claims; helper success does not establish entry-point or deployment success.
 
-The fast pass answers four questions: current surface, latest intent, last alignment, and unexplained delta. Stop there when evidence converges.
+When causality remains uncertain and it affects the repair, isolate the suspected difference under otherwise comparable conditions. Record what that comparison proves and what it does not. A historical version passing and today's version failing brackets a change; it does not alone isolate a mechanism. For stochastic/model-backed behavior, distinguish deterministic contract checks from observed output variability.
 
-Escalate to the deep pass only when a material ambiguity remains: renamed/deleted code, multiple implementations, merge/rebase history, branch-only work, missing commits, changed tests, session disagreement, model/prompt/config drift, or a historical state that must be executed.
+Do not turn missing historical execution into invented proof. If the current failure cannot be reproduced, distinguish evidence-backed reasoning from executed verification and state the remaining limit. Reuse historical fixtures only if they still express current intent. Preserve relevant newer and sibling behavior; do not expand into repository-wide cleanup or an unrelated audit.
 
-Read `references/evidence-playbook.md` for the command sequence and platform-specific session sources.
+When a defect has altered persisted or cached state, distinguish preventing recurrence from repairing affected state. Identify what remains observable after the code change. Keep any replay, migration, invalidation, or data repair within the user's authorized scope; do not call the entire incident resolved while affected output survives.
 
-## Evidence labels
+## Evidence discipline
 
 | Label | Meaning |
 |---|---|
-| `[executed]` | Reproduced now from a named commit/current tree with recorded command and result |
-| `[observed]` | Directly visible in code, Git objects, diffs, metadata, tests, or artifacts |
-| `[recorded]` | Explicitly stated in a user message, session, issue, PR, commit message, or historical test output |
-| `[inferred]` | Best explanation joining evidence; state alternatives and confidence |
-| `[missing]` | Expected source unavailable, expired, uncommitted, or not recoverable |
+| `[executed]` | Ran a named command against an identified state with an observed result. Scope the conclusion to what it exercised. |
+| `[observed]` | Directly inspected code, diff, metadata, artifact, or wiring. Code alone does not prove runtime behavior. |
+| `[recorded]` | Statement or historical output in a user turn, session, issue, PR, or commit. Preserve the speaker and state linkage. |
+| `[inferred]` | Explanation joining evidence; name the material uncertainty. |
+| `[missing]` | Source or interval unavailable, not retained, or not recoverable. |
 
-Call a state **verified working** only with `[executed]`, or strong contemporaneous `[recorded]` evidence such as explicit user acceptance plus passing output tied to that state. Otherwise call it **claimed working** or **candidate working**.
+Attach decisive claims to resolvable evidence: commit plus path, current path/symbol and relevant diff, session plus turn/line, or command plus result. A working-tree execution is not a clean-commit execution. A matching timestamp is an inferred join. Copied summaries and several agents repeating one source are one source, not corroboration.
 
-## Required output
+Use **verified working** only for `[executed]` behavior or strong contemporaneous `[recorded]` acceptance/output tied to the claimed state and conditions. Otherwise say candidate/claimed working. A failed search means “not found in this scope,” not “never existed.” State searched, unavailable, or unnecessary coverage only when it affects the answer.
 
-Keep the result in the session unless the user asks to save it.
+## Reuse within ongoing work
+
+Reuse an established investigation in the current session when its sources remain accessible and relevant. Check the feature's changed files, relevant refs, caller/config/data dependencies, and new user intent; re-open only invalidated claims. Unchanged HEAD alone is insufficient because local edits and runtime inputs can change behavior. If work changes during investigation, refresh the affected evidence before repairing. Do not repeat the complete history sweep after every edit or persist a cache by default.
+
+## Human output
+
+Lead with the finding or completed change. Default to a short report, usually five to eight lines; include enough concrete evidence to make consequential claims reviewable. Omit empty fields. Report a verification gap only when it limits a claim the task requires; do not append routine deployment caveats to local investigations. Expand only for material ambiguity or an explicit dossier request.
 
 ```text
-FEATURE DOSSIER — <feature>
-CURRENT SURFACE
-- behavior/output:
-- live entry points, callers, state/data flow:
-
-LINEAGE — pivotal states only
-- <date> <commit/ref/session> — intent; implementation/placement; outcome; author/agent/model if explicit; evidence
-
-LATEST INTENDED CONTRACT
-- inputs/outputs/invariants:
-- superseded behavior:
-
-LAST VERIFIED WORKING STATE
-- commit/ref/session:
-- architecture/placement:
-- evidence and confidence:
-
-LAST ALIGNMENT / REPAIR BASELINE
-- state selected and why:
-
-DRIFT
-- exact delta:
-- first suspect state:
-- mechanism:
-- co-change satellites:
-- unrelated current behavior to preserve:
-
-REPAIR
-- smallest forward-compatible change:
-- executable predicate and verification:
-
-GAPS
-- missing history, unknown rationale, or unresolved uncertainty:
+FEATURE: <name> — <finding or completed change>
+CONTRACT: <latest behavior; decisive intent source>
+CAUSE: <mechanism and source, or no drift established>
+HISTORY: <decisive prior attempt/baseline; outcome and current relevance>
+ACTION: <change made or next authorized step; behavior preserved>
+PROOF: <command/state/result and claim it actually supports>
+UNVERIFIED: <material gap and its effect; omit if none>
 ```
 
-After the dossier, continue with the requested feature work; do not turn the dossier into a separate ceremony.
+Keep the deeper timelines and search details available in the session rather than printing a compulsory dossier. For a requested full dossier, include current surface, pivotal intent/implementation states, last verified state/alignment, selected baseline, drift, prior attempts, repair, proof, and gaps. Continue the user's requested work; reporting is not a separate stopping point.
 
-## Stop rule
-
-Stop digging when the latest intended contract, repair baseline, drift mechanism, and verification predicate are evidence-backed and additional older history would not change the repair. Exhaustiveness is not the goal; a defensible repair is.
-
-## Rationalizations to reject
-
-| Shortcut | Why it fails |
-|---|---|
-| “The current code is clear.” | Current code cannot show deleted behavior, superseded intent, branch-only fixes, or why a choice existed. |
-| “Recent commits are enough.” | Long-lived features cross renames, rewrites, merges, and agent sessions. |
-| “Blame found the author.” | Blame misses deleted/replaced lines and does not establish rationale or working behavior. |
-| “Tests pass, so there is no regression.” | Tests, snapshots, defaults, or fixtures may have drifted with the implementation. |
-| “The old version worked; restore it.” | Old behavior may be superseded and old architecture may be incompatible. |
+For skill evaluation or maintenance only, use [pressure scenarios](references/pressure-scenarios.md); do not load them during ordinary feature work.
