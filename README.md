@@ -1,0 +1,154 @@
+# agent-skills
+
+My skills for coding agents. One copy lives here, and both **Claude Code** and
+**Antigravity CLI (`agy`)** read it through symlinks, so a change made on one
+machine reaches every agent on every machine after a sync.
+
+| Skill | What it does | Status |
+|---|---|---|
+| `feature-forensics` | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
+| `code-soak` | Reference notes only. | Not loadable yet: it needs a `SKILL.md` |
+
+---
+
+## The only two commands you need
+
+Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-skills` on the droplet).
+
+```bash
+./sync.sh                      # get the latest from GitHub and send yours up
+./sync.sh "what I changed"     # same, with a note describing your change
+```
+
+```bash
+./install.sh                   # connect every skill to Claude Code and agy
+```
+
+**When to run which:**
+
+- **Sat down at a machine:** `./sync.sh`
+- **Finished editing a skill:** `./sync.sh "what I changed"`
+- **Added a new skill folder, or set up a new machine:** `./install.sh`
+
+`install.sh` is safe to run any time. It skips links that are already right. If something else is in the way, it renames it to `<name>.old` and never deletes it.
+
+---
+
+## Setting up a new machine (once)
+
+**Mac:**
+
+```bash
+git clone git@github.com:Skidudeaa/agent-skills.git ~/agent-skills
+cd ~/agent-skills && ./install.sh
+```
+
+If the clone fails with "Permission denied (publickey)", the Mac has no GitHub
+SSH key. Use this instead:
+
+```bash
+gh repo clone Skidudeaa/agent-skills ~/agent-skills
+```
+
+If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
+
+**Droplet:** already set up at `/root/agent-skills`.
+
+---
+
+## Using a skill
+
+**Claude Code:**
+- Type `/feature-forensics` followed by what you want.
+- Or just describe the job, for example "fix the export button that broke after the rename". Claude picks the skill up on its own.
+
+**Antigravity CLI:**
+- Interactive: type `/feature-forensics` inside `agy`.
+- One-off from the shell: `agy -p "/feature-forensics why does the export button no longer work"`
+- See which skills agy loaded: `agy -p "/skills"`
+- Reload after editing a skill, without restarting agy: type `/skills reload` inside `agy`.
+
+---
+
+## Adding a new skill
+
+1. Make a folder named after the skill, with a `SKILL.md` inside:
+
+   ```
+   my-skill/
+   └── SKILL.md
+   ```
+
+2. Start `SKILL.md` with this header. The description is what tells the agent when to use the skill, so make it specific.
+
+   ```markdown
+   ---
+   name: my-skill
+   description: Use when ... (say what it does and when to use it)
+   ---
+
+   # My Skill
+
+   Steps for the agent go here.
+   ```
+
+   The folder name and `name:` must match. Keep `SKILL.md` under 24 KB, which is agy's limit. Put longer material in a `references/` folder and link to it from `SKILL.md`.
+
+3. Connect it and share it:
+
+   ```bash
+   ./install.sh
+   ./sync.sh "add my-skill"
+   ```
+
+---
+
+## Antigravity CLI (`agy`) cheat sheet
+
+| I want to... | Command |
+|---|---|
+| Install agy on a new machine (official Google installer) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
+| Check the version | `agy --version` |
+| Continue my last conversation | `agy -c` |
+| Resume a specific conversation | `agy --conversation <id>` |
+| List available models | `agy models` |
+| Update | agy updates itself in the background; `agy update` forces it |
+
+**Where agy keeps things:** conversations, login and settings are in `~/.gemini/antigravity-cli/`. Global skills are in `~/.gemini/config/skills/`.
+
+**Use the official installer, not the snap.** The `snap install antigravity-cli` package is an unofficial community build. Its sandbox blocks agy from reading hidden folders such as `~/.claude` and `~/.codex`, and it has no `rg`, `sqlite3` or `jq`. The droplet was moved off the snap on 2026-10-18, and a backup of the old snap data is at `/root/archive/agy-migration-2026-10-18/`.
+
+---
+
+## Where things live
+
+| Thing | Location |
+|---|---|
+| This repo | `~/agent-skills` (Mac), `/root/agent-skills` (droplet), private on GitHub |
+| Claude Code skill links | `~/.claude/skills/<skill>` → this repo |
+| agy skill links | `~/.gemini/config/skills/<skill>` → this repo |
+
+Edit the files in this repo, never through the links' targets somewhere else. The links mean there is only one copy.
+
+---
+
+## When something goes wrong
+
+**`./sync.sh` says there is a conflict.**
+Both machines changed the same lines.
+1. Open the file it names and look for the `<<<<<<<` and `>>>>>>>` markers.
+2. Keep the version you want and delete the markers.
+3. Run `git add -A && git rebase --continue`, then `./sync.sh` again.
+
+If you'd rather give up and keep GitHub's version, run `git rebase --abort && git reset --hard origin/master`. This throws away your unsynced local edits.
+
+**A skill doesn't show up in Claude Code or agy.**
+1. Run `./install.sh`.
+2. Restart the agent, or type `/skills reload` inside `agy`.
+3. Check that the folder has a `SKILL.md` whose `name:` matches the folder name.
+
+**"Permission denied" when running a script.**
+Run `chmod +x install.sh sync.sh`.
+
+**What changed recently?**
+Run `git log --oneline -10`.
