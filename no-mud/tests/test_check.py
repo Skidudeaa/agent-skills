@@ -11,6 +11,7 @@ Plain pytest works too: uv run --python 3.12 --with pytest --with playwright==1.
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import subprocess
@@ -264,6 +265,47 @@ def test_disabled_probe_restores_exactly_and_fires_nothing(browser: Browser) -> 
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     assert page.evaluate(snap) == before
     assert page.evaluate("() => [seen, document.getAnimations().length]") == [[], 0]
+
+
+SHOT_PAGE = """<!doctype html><html><head><style>
+  body { margin:0; background: rgb(40,40,40); color: #fff; }
+  #b { display:block; width:300px; height:100px; border:0; background: rgb(30,90,200); color: #fff; transition: background-color 5s; }
+  #b:disabled { background: rgb(200,30,30); }
+</style></head><body><button id="b">Go</button><p>text</p></body></html>"""
+
+
+def png_pixel(browser: Browser, png: Path, x: int, y: int) -> tuple[int, ...]:
+    """RGB at (x, y) of a PNG file, read back through a canvas."""
+    page = browser.new_page()
+    page.set_content(f'<img src="data:image/png;base64,{base64.b64encode(png.read_bytes()).decode()}">')
+    rgb = page.evaluate("""([x, y]) => { const i = document.images[0], c = document.createElement('canvas');
+        c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+        return [...g.getImageData(x, y, 1, 1).data.slice(0, 3)]; }""", [x, y])
+    page.close()
+    return tuple(rgb)
+
+
+def test_screenshot_shows_the_page_as_measured(browser: Browser, tmp_path: Path) -> None:
+    page = tmp_path / "page.html"
+    page.write_text(SHOT_PAGE)
+    (tmp_path / "green.css").write_text("body { background: rgb(0,128,0); }")
+    shot = tmp_path / "shot.png"
+    _, out = cli(str(page), "--css-override", str(tmp_path / "green.css"), "--screenshot", str(shot))
+    v = out["viewports"]["1440x900"]
+    # The probe did force the red disabled style (1 button, a disabled style >= 10 dE away) ...
+    assert (v["C"]["buttons"], v["C"]["no_disabled_style"], v["C"]["ok"]) == (1, 0, True)
+    assert v["screenshot"] == str(shot)
+    png = shot.read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(png[16:20], "big") == 1440
+    # ... and the image shows the restored blue button on the overridden green page.
+    for (x, y), want in {(20, 20): (30, 90, 200), (600, 50): (0, 128, 0)}.items():
+        assert max(abs(a - b) for a, b in zip(png_pixel(browser, shot, x, y), want)) <= 2, (x, y)
+    _, out = cli(str(page), "--viewport", "800x600", "--viewport", "1000x700", "--screenshot", str(tmp_path / "multi.png"))
+    for w, h in ((800, 600), (1000, 700)):
+        f = tmp_path / f"multi-{w}x{h}.png"
+        assert out["viewports"][f"{w}x{h}"]["screenshot"] == str(f)
+        assert int.from_bytes(f.read_bytes()[16:20], "big") == w
+    assert not (tmp_path / "multi.png").exists()
 
 
 # Acceptance on /admit-meds (fixtures/admit-meds, synthetic meds). The kernel already has

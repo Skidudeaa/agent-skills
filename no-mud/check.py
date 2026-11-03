@@ -12,7 +12,7 @@ pass --state with a session made by the app's own helper.
 
     uv run no-mud/check.py TARGET [--state auth.json] [--viewport 1440x900 ...] [--ready SEL]
         [--css-override new.css] [--record out.json] [--baseline in.json]
-        [--max-near N] [--max-text N] [--json]
+        [--max-near N] [--max-text N] [--screenshot shot.png] [--json]
 
 Gates (exit 1 if any fails, or if a viewport paints no layers or no text):
   A surfaces  every painted element (own non-transparent background, >= 24x16 px, visible)
@@ -408,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--baseline", metavar="IN.json", help="fail text groups that got dimmer than this record")
     ap.add_argument("--max-near", type=int, default=0, help="near misses allowed (ratchet, default 0)")
     ap.add_argument("--max-text", type=int, default=0, help="text runs below 4.5:1 allowed (ratchet, default 0)")
+    ap.add_argument("--screenshot", metavar="PATH.png", help="full-page PNG of each viewport as measured; "
+                    "with several viewports -WxH goes before the extension")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args(argv)
 
@@ -453,6 +455,14 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 base_groups = baseline[vp]
             results[vp] = check_page(page, args.max_near, args.max_text, base_groups)
+            if args.screenshot:
+                # The disabled probe restored the page synchronously; let the restored page paint.
+                settle(page)
+                shot = Path(args.screenshot)
+                if len(viewports) > 1:
+                    shot = shot.with_name(f"{shot.stem}-{vp}{shot.suffix}")
+                page.screenshot(path=str(shot), full_page=True, type="png")
+                results[vp]["screenshot"] = str(shot)
             context.close()
         browser.close()
 
@@ -466,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for vp, r in results.items():
             _print(vp, r)
+            if "screenshot" in r:
+                print(f"screenshot {vp} -> {r['screenshot']}")
         if args.record:
             print(f"recorded text groups -> {args.record}")
         print("NO-MUD PASS" if ok else "NO-MUD FAIL")
