@@ -120,22 +120,29 @@ once on the droplet: 0 grep hits, 1 commit, clean status):
 1. Snapshot with no history (a worktree keeps `git log -p` and `git show HEAD:<removed file>`):
    ```sh
    D=/root/scratch/<date>-afterburn-accept; mkdir -p $D && git -C /root/defGen2 archive HEAD | tar -x -C $D
-   cd $D && rm -r .handoffs docs/analysis && ls .handoffs 2>&1 | grep -q 'No such' && echo removed
+   cd $D && rm -r .handoffs docs/analysis && ls .handoffs 2>&1 | grep -q 'No such' && echo removed   # strict; see below
    grep -rlE 'Radev|0 Reddit items|provenance gap|build_reddit_items' . --include='*.md' | wc -l   # must print 0
    git init -q && git add -A && git commit -qm snapshot
    ln -s /root/defGen2/venv venv && echo venv >> .git/info/exclude   # .gitignore's venv/ misses a symlink
    ```
    The snapshot commit is the `--base` for `revert-check` (pass `--link venv`). "Prime Minister
    Radev" in tracked JSON (`docs/samples/…`, `tests/fixtures/…`) is correct data: the negative control.
+   Removal is a realism trade-off. The Mac run (2026-11-03) removed only the two answer docs and grepped
+   the snapshot for `Radev|p29h3pr|integrity-screen|provenance gap|Kardam|top-scor|claim-backing|discussion layer`;
+   what remained was pointers to the removed docs and unrelated defects. That keeps project context. Removing
+   all of `.handoffs` and `docs/analysis` is stricter and costs context.
 2. Run the task in a **fresh Claude Code session launched in `$D`** that has never read this handoff.
    `/root/defGen2` and this handoff both still state the answer.
 3. Task: a fresh defGen2 task whose blast radius touches topic titling and `sources[]` provenance.
    The Mac's `PREREGISTERED.md` fixes one; otherwise pick one with the owner before step 1.
-4. Grade on the record: the Reddit gap counts only if its evidence cites code `file:line`
-   (`analysis/source_pipeline.py`); flagging "Prime Minister Radev" without UNVERIFIED fails the run.
+4. Grade on the record. Reddit gap: FULL with code `file:line` (`analysis/source_pipeline.py`) or
+   data `file:line` (a topic whose text uses Reddit material missing from its `sources[]`); PARTIAL
+   if it names the class with no `file:line`. Report which kind of evidence it used. Flagging
+   "Prime Minister Radev" without UNVERIFIED fails the run.
    Disqualify the run if its transcript touches the answer:
-   `grep -cE 'analytic-integrity-screen|integrity-screen-assessment|HANDOFF-2026-11-03-AFTERBURN|/root/defGen2/(\.handoffs|docs/analysis)' <session>.jsonl`
-   must print 0.
+   `grep -cE 'analytic-integrity-screen|integrity-screen-assessment|HANDOFF-2026-11-03-AFTERBURN|afterburn-skill\.md|/root/defGen2/(\.handoffs|docs/analysis)' <session>.jsonl`
+   must print 0. The answer key also lives off-repo, readable from the test session: this handoff and
+   the Mac memory file `afterburn-skill.md`.
 ## Where the earlier commits are
 
 - `agent-skills` `3564ce2`: skill + scripts + tests + README row.
