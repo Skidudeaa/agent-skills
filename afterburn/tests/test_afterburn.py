@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "afterburn.py"
+
+
+def run(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True)
+
+
+class Repo:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "T")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout
+
+    def write(self, rel: str, body: str) -> None:
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(body))
+
+    def commit(self, msg: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+        return self.git("rev-parse", "HEAD").strip()
+
+
+def rec(kind: str, content: object, ts: str = "2020-01-01T00:00:00Z", side: bool = False) -> str:
+    return json.dumps({"type": kind, "timestamp": ts, "isSidechain": side, "message": {"content": content}})
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+
+class BriefTests(Base):
+    def transcript(self, lines: list[str]) -> Path:
+        p = self.dir / "t.jsonl"
+        p.write_text("\n".join(lines) + "\n")
+        return p
+
+    def test_evidence_extraction(self) -> None:
+        repo = Repo(self.dir / "repo")
+        repo.write("calc.py", "def total_cost(x):\n    return x\n")
+        repo.write("use.py", "from calc import total_cost\nprint(total_cost(1))\n")
+        repo.commit("init")
+        repo.write("calc.py", "def total_cost(x):\n    return x * 2\n")
+        repo.write("foreign.txt", "not mine\n")
+        calc = str(repo.root / "calc.py")
+        t = self.transcript([
+            rec("user", "fix total_cost", ts="2999-01-01T00:00:00Z"),
+            rec("assistant", [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "python3 -m pytest -q"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "a", "content": "1 passed"}]),
+            rec("assistant", [{"type": "tool_use", "id": "b", "name": "Edit", "input": {"file_path": calc}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "b", "content": "ok"}]),
+            rec("assistant", [{"type": "tool_use", "id": "c", "name": "Bash", "input": {"command": "ls nope"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "c", "is_error": True, "content": "Exit code 1\nNo such file"}]),
+            rec("assistant", [{"type": "tool_use", "id": "d", "name": "Bash", "input": {"command": "ls nope"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "d", "is_error": True, "content": "Exit code 1"}]),
+            rec("assistant", [{"type": "text", "text": "Fixed it. All tests pass. I left src/ledger.py:40 alone since it is fine."}]),
+            rec("assistant", [{"type": "text", "text": "SIDECHAIN prose"}], side=True),
+            rec("user", "/afterburn"),
+        ])
+        out = run("brief", "--json", "--transcript", str(t), "--repo", str(repo.root), "--base", "HEAD")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        d = json.loads(out.stdout)
+        self.assertIn("All tests pass.", d["done_claim_docket"])
+        self.assertTrue(all("SIDECHAIN" not in x for x in d["done_claim_docket"]))
+        self.assertEqual(len(d["tool_errors"]), 2)
+        self.assertEqual(d["repeated_commands"][0]["count"], 2)
+        self.assertEqual(d["edits_after_last_test"], [calc])
+        self.assertIn("src/ledger.py:40", d["cited_never_opened"])
+        self.assertEqual(d["foreign_dirty"], ["foreign.txt"])
+        self.assertIn("total_cost", d["callers_outside_change_set"])
+        self.assertTrue(any(h.startswith("use.py:") for h in d["callers_outside_change_set"]["total_cost"]))
+
+    def test_piped_test_failure_and_denial(self) -> None:
+        t = self.transcript([
+            rec("user", "go"),
+            rec("assistant", [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "python3 -m unittest -v 2>&1 | tail"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "a", "content": "Ran 9 tests\n\nFAILED (failures=6)"}]),
+            rec("assistant", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "pytest -q"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "b", "is_error": True, "content": "Permission to use Bash has been denied."}]),
+            rec("assistant", [{"type": "tool_use", "id": "c", "name": "Bash", "input": {"command": "pytest -q"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "c", "content": "9 passed in 0.1s"}]),
+        ])
+        d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
+        self.assertEqual([r["outcome"].split(" ")[0] for r in d["test_runs"]], ["FAILED", "DENIED", "passed"])
+
+    def test_skill_anchor_uses_same_turn_prose(self) -> None:
+        t = self.transcript([
+            rec("user", "do the thing"),
+            rec("assistant", [{"type": "text", "text": "Earlier turn: deployed everything."}]),
+            rec("user", "now finish"),
+            rec("assistant", [{"type": "text", "text": "Done. The migration is verified."}]),
+            rec("assistant", [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "afterburn"}}]),
+        ])
+        d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
+        self.assertEqual(d["done_claim_docket"], ["Done.", "The migration is verified."])
+
+
+class RevertCheckTests(Base):
+    def make(self, covered: bool) -> Repo:
+        repo = Repo(self.dir / "repo")
+        repo.write("m.py", "def f():\n    return 1\n")
+        assertion = "assert f() == 2" if covered else "assert callable(f)"
+        repo.write("test_m.py", f"from m import f\ndef test_f():\n    {assertion}\n")
+        repo.commit("init")
+        repo.write("m.py", "def f():\n    return 2\n")  # same size as base: exercises stale-.pyc guard
+        return repo
+
+    def check(self, repo: Repo) -> subprocess.CompletedProcess[str]:
+        return run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test",
+                   f"{sys.executable} -c 'import test_m; test_m.test_f()'")
+
+    def test_covers(self) -> None:
+        repo = self.make(covered=True)
+        out = self.check(repo)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("VERDICT: COVERS", out.stdout)
+        self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+        self.assertEqual((repo.root / "m.py").read_text(), "def f():\n    return 2\n")
+
+    def test_does_not_cover(self) -> None:
+        repo = self.make(covered=False)
+        out = self.check(repo)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("DOES_NOT_COVER", out.stdout)
+        self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+
+    def test_link_guard(self) -> None:
+        repo = self.make(covered=True)
+        out = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", "true", "--link", "m.py")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("linked dir", out.stderr)
+
+
+GOOD = """\
+# notes
+
+### AFTERBURN 2026-11-03 — fix totals
+**Scope:** abc..def | warm
+**Done-claim audit:**
+- "tests pass" → WEAKENED (suite never imports calc.py; revert check DOES_NOT_COVER)
+- fixed rounding → HELD (revert-check COVERS, run twice)
+**Fixed now:** {sha}
+- calc.py:1 — guard zero
+**Open — HIGH premium:**
+- [HIGH] calc.py:2 — doubles twice on retry — transcript seq 40 — move doubling into caller — retry path took 30 min to find
+**Open — LOW premium:**
+- calc.py:1 — stale docstring — rewrite
+**Dumped context:**
+- ledger rounding was a dead end: banker's rounding is upstream
+**Searched:** calc.py, use.py, git grep total_cost, test suite
+**Next most likely failure:** retry storm doubles totals when the queue replays
+"""
+
+
+class LintTests(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo = Repo(self.dir / "repo")
+        self.repo.write("calc.py", "a\nb\n")
+        self.sha = self.repo.commit("init")
+
+    def lint(self, body: str) -> subprocess.CompletedProcess[str]:
+        p = self.repo.root / "AFTERBURN.md"
+        p.write_text(body)
+        return run("lint", str(p))
+
+    def test_good_record_scoreboard(self) -> None:
+        out = self.lint(GOOD.format(sha=self.sha[:10]))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), [
+            "claims: 2 audited / 1 weakened / 0 false",
+            "findings: 3 | fixed: 1 | open-high: 1 | open-low: 1",
+        ])
+        self.assertIn("< 12 floor", out.stderr)
+
+    def test_only_last_entry_is_linted(self) -> None:
+        out = self.lint("### AFTERBURN old\n**Scope:** x\n\n" + GOOD.format(sha=self.sha))
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def assertViolation(self, body: str, needle: str) -> None:
+        out = self.lint(body)
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn(needle, out.stderr)
+
+    def test_violations(self) -> None:
+        good = GOOD.format(sha=self.sha)
+        self.assertViolation(good.replace("rewrite", "consider rewriting"), "banned phrase 'consider'")
+        self.assertViolation(good.replace("move doubling", "probably move doubling"), "hedge 'probably'")
+        self.assertViolation(good.replace("calc.py:2", "calc.py:99"), "beyond EOF")
+        self.assertViolation(good.replace("- calc.py:1 — stale", "- ghost.py:1 — stale"), "does not exist")
+        self.assertViolation(good.replace("- calc.py:1 — stale docstring", "- stale docstring"), "without file:line")
+        self.assertViolation(good.replace("**Searched:** calc.py, use.py, git grep total_cost, test suite", "**Searched:**"), "Searched:** is empty")
+        self.assertViolation(good.replace(self.sha, "deadbeef"), "not a commit")
+        self.assertViolation(good.replace(" (revert-check COVERS, run twice)", ""), "without parenthesised")
+        self.assertViolation(good.replace("**Dumped context:**\n", ""), "missing section **Dumped context:**")
+
+    def test_quoted_claims_and_unverified_are_exempt(self) -> None:
+        good = GOOD.format(sha=self.sha).replace(
+            "- calc.py:1 — guard zero", "- calc.py:1 — guard zero; `should` stays quoted; UNVERIFIED: likely hits prod")
+        self.assertEqual(self.lint(good).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

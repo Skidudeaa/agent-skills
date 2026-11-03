@@ -13,6 +13,7 @@ machine reaches every agent on every machine after a sync.
 | `ambition` | Raises the bar on a task: prior art first, research the unknowns, then design ambitiously. | Ready |
 | `koth` | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
 | `no-mud` | UI quality bar and required proof. | Ready |
+| `afterburn` | Right after a task is "done", in the same session: check the done-claim against the session transcript and git, run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
 
 ---
 
