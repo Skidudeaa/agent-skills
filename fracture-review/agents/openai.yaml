@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fracture Review"
+  short_description: "Cold review with typed evidence and honest path closure"
+  default_prompt: "Run a fresh, read-only fracture review against the exact frozen target. Separate source capture from semantic verification, falsify every candidate, and return only the deterministic renderer output."
+policy:
+  allow_implicit_invocation: false

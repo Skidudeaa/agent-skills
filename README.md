@@ -7,7 +7,12 @@ machine reaches every agent on every machine after a sync.
 | Skill | What it does | Status |
 |---|---|---|
 | `feature-forensics` | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
-| `code-soak` | Reference notes only. | Not loadable yet: it needs a `SKILL.md` |
+| `code-soak` | After a task is stable, in the same session: turn what you just learned into small, proven fixes or regression guards nearby. | Ready |
+| `fracture-review` | Fresh-session engineering review of a frozen change or integration boundary. Needs `fracture-review/scripts/fracture_review.py`. | Ready |
+| `adjudicate` | Paid deep review through the `adjudicate` CLI (Fable over the Batch API). The CLI itself lives in the `adjudicate` repo. | Ready |
+| `ambition` | Raises the bar on a task: prior art first, research the unknowns, then design ambitiously. | Ready |
+| `koth` | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
+| `no-mud` | UI quality bar and required proof. | Ready |
 
 ---
 
@@ -21,7 +26,7 @@ Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-
 ```
 
 ```bash
-./install.sh                   # connect every skill to Claude Code and agy
+./install.sh                   # connect every skill to Claude Code, agy and Codex
 ```
 
 **When to run which:**
@@ -30,7 +35,7 @@ Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-
 - **Finished editing a skill:** `./sync.sh "what I changed"`
 - **Added a new skill folder, or set up a new machine:** `./install.sh`
 
-`install.sh` is safe to run any time. It skips links that are already right. If something else is in the way, it renames it to `<name>.old` and never deletes it.
+`install.sh` is safe to run any time. It skips links that are already right. If something else is in the way, it moves it to `~/.local/share/agent-skills/replaced/<time>/` and never deletes it. It moves it out of the skill folder because a leftover copy there would still load as a second copy of the skill.
 
 ---
 
@@ -125,8 +130,10 @@ If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
 | Thing | Location |
 |---|---|
 | This repo | `~/agent-skills` (Mac), `/root/agent-skills` (droplet), private on GitHub |
+| Shared skill hub (Codex and agy read it; older links point into it) | `~/.agents/skills/<skill>` → this repo |
 | Claude Code skill links | `~/.claude/skills/<skill>` → this repo |
 | agy skill links | `~/.gemini/config/skills/<skill>` → this repo |
+| Codex skill links | `~/.codex/skills/<skill>` → this repo |
 
 Edit the files in this repo, never through the links' targets somewhere else. The links mean there is only one copy.
 

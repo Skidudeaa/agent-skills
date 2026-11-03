@@ -1,0 +1,6 @@
+interface:
+  display_name: "Code Soak"
+  short_description: "Turn warm session knowledge into bounded, proven adjacent fixes"
+  default_prompt: "Run a bounded code soak using only causal knowledge retained from this same coding session. Preserve the primary fix, prove every kept change, and stop before the work becomes a cold review."
+policy:
+  allow_implicit_invocation: false

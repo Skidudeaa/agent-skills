@@ -1,2 +1,5 @@
 .DS_Store
 __pycache__/
+.omc/
+.abide/
+.pytest_cache/
