@@ -286,7 +286,7 @@ class RelayCycleTests(unittest.TestCase):
         self.accept(self.ws.designer())
         data = self.ws.designer()
         data["changed_files"] = ["src/census.css"]
-        self.ws.write("src/census.css", "body { background: #000001 }\n")  # revert to the hashed content
+        self.ws.write("src/census.css", "body { background: #000000 }\n")  # revert to the content hashed in cycle 1
         code, _, err = self.ws.handoff(data)
         self.assertEqual(2, code)
         self.assertIn("no implementation change", err)
@@ -403,12 +403,11 @@ class GitRevisionTests(unittest.TestCase):
     def test_committed_revision_uses_the_commit(self):
         ws = Workspace(git_repo=True)
         self.addCleanup(ws.cleanup)
-        ws.write("src/census.css", "body { background: #333 }\n")
-        note = ws.write("src/notes.md", "increment\n")
+        data = ws.designer()  # writes the increment into the tree
         subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"], cwd=ws.root, check=True)
         subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "lift"], cwd=ws.root, check=True)
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ws.root, capture_output=True, text=True, check=True).stdout.strip()
-        code, out, err = ws.handoff(ws.designer(changed_files=["src/census.css", note], artifacts=[note]))
+        code, out, err = ws.handoff(data)
         self.assertEqual(0, code, err)
         self.assertIn(f"revision git:{sha[:12]}", out)
         ws.write("src/census.css", "body { background: #444 }\n")

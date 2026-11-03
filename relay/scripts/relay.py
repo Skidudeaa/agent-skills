@@ -238,6 +238,10 @@ class Relay:
     def gate_ids(self, owner: str | None = None) -> list[str]:
         return [g["id"] for g in self.gates(owner)]
 
+    def ordered_gates(self, gates: dict[str, str]) -> dict[str, str]:
+        """Mission order, so reports and the ledger read top-down like the gate list."""
+        return {g: gates[g] for g in self.gate_ids() if g in gates}
+
     def designer_files(self) -> list[str]:
         seen: set[str] = set()
         for entry in self.handoffs():
@@ -642,6 +646,8 @@ class Relay:
             lines.append("")
             lines.append("```yaml")
             view = dict(entry)
+            if isinstance(view.get("gates"), dict):
+                view["gates"] = self.ordered_gates(view["gates"])
             for key in ("artifacts", "screenshots"):
                 if key in view:
                     view[key] = [f"{i['path']} ({i['sha256'][:12]})" for i in view[key]]
@@ -817,7 +823,7 @@ class Relay:
             evidence = "; ".join(files + cmds) or "none"
         changes: list[str] = []
         prior_gates = (prior or {}).get("gates", {}) if prior and prior["kind"] != "event" else {}
-        for gate, state in latest.get("gates", {}).items():
+        for gate, state in self.ordered_gates(latest.get("gates", {})).items():
             before = prior_gates.get(gate, "untested")
             if before != state:
                 changes.append(f"{gate} {before}->{state}")
