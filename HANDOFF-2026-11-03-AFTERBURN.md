@@ -19,7 +19,14 @@ Python 3.10+):
 | `revert-check --base <sha> --test "<cmd>" [--link .venv] [paths]` | Throwaway detached worktree. Arm A runs tests with the exact working-tree change, arm B with those paths restored to base. Purges `__pycache__` between arms. Always removes the worktree | 0 COVERS, 3 DOES_NOT_COVER, 4 INCONCLUSIVE, 2 usage |
 | `lint <record> [--repo]` | Checks the last `### AFTERBURN` entry: sections present, `file:line` exists and is in range, verdicts have reasons, HIGH items have 5 fields, sha is a real commit, banned words and unquoted hedges. Prints the scoreboard it computed | 0 pass, 1 violations |
 
-Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (10, all pass).
+Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (12, all pass).
+
+2.2.0 (2026-11-03, on top of the parallel 2.1.0 merge efbba0d) takes the three rules from the claude.ai-edited
+text (`~/Downloads/afterburn.tgz`, v1 plus these three, no scripts) and has the linter check each one:
+0a three interpretations (`**Task:**` + `**Interpretations:**`, exactly one `[BUILT]`, a `[GAP]` needs a
+HIGH item naming the interpretation), 0c a `counter-case:` clause in every HELD verdict, and a consistency check
+the model runs before it lints. The tarball's `install.sh` was not adopted: it copies `SKILL.md` over the
+symlinked folder and does not ship `scripts/`.
 
 ## Facts learned the hard way (not written anywhere else)
 
@@ -35,24 +42,27 @@ Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (10, all
   the hunk start in the post-image file to find the enclosing definition.
 - The tool call that runs `brief` has no result yet when `brief` reads the transcript; anything
   keyed on "last test" must skip calls without `result_ts`.
+- The v2 `AB="python3 …"; $AB brief` alias never worked here: zsh does not word-split an unquoted
+  `$AB` (exit 127, "no such file or directory: python3 /Users/…"), and Bash calls do not share shell
+  variables anyway. SKILL.md now spells out `python3 ~/agent-skills/afterburn/scripts/afterburn.py`.
 - `rm -rf` inside a compound Bash command is denied in this environment. Use fresh scratch dir
   names instead of cleaning up.
 
 ## Open, in order
 
-1. **[HIGH] `afterburn/scripts/afterburn.py:115`**: `default_transcript` takes the newest JSONL
-   in the project dir. Two sessions in the same cwd means the wrong transcript. Fix: choose the
-   newest file whose last Bash `tool_use` contains `afterburn.py brief` (the in-flight call
-   identifies its own session). Do this before the first real run.
-2. **[MED] `afterburn.py:282`**: `last_test` is seq-based and still counts an in-flight test
+1. **FIXED 2026-11-03** (was HIGH, `default_transcript`): picks the JSONL whose last main-thread Bash
+   call is `afterburn.py brief`, polling up to 3 s because Claude Code appends the in-flight call 0-50 ms
+   after the command starts (measured). No match → newest file plus a stderr warning. Test
+   `test_default_transcript_is_the_session_running_brief` fails against the old code.
+2. **[MED] `afterburn.py:325`**: `last_test` is seq-based and still counts an in-flight test
    started in the same Bash call as `brief`, which hides earlier edits from
    `edits_after_last_test`. Fix: filter on `c.result_ts` before taking `tests[-1]`, as the mtime
    path already does.
-3. **[MED] `afterburn.py:374`**: callers come from `git grep -w` only, so Swift protocol
+3. **[MED] `afterburn.py:417`**: callers come from `git grep -w` only, so Swift protocol
    conformance, Python `getattr` and JS string routes are missed. Possible fix: a `--callers-cmd`
    hook for Serena/LSP references.
-4. `afterburn.py:40`: `SHELL_WRITE_RE` flags `cp`/`rm` inside read-only pipelines.
-5. `afterburn.py:176`: the docket keeps markdown fragments (`Safe revert check.**`). Strip `**`
+4. `afterburn.py:41`: `SHELL_WRITE_RE` flags `cp`/`rm` inside read-only pipelines.
+5. `afterburn.py:219`: the docket keeps markdown fragments (`Safe revert check.**`). Strip `**`
    before splitting.
 6. **Droplet:** done 2026-11-03. Links point at `/root/agent-skills/afterburn` for claude, agents,
    codex and gemini. v2.1.0 merged in the uploaded prose package (`afterburn.tgz`): 0a three

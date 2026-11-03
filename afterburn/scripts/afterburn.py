@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -112,12 +113,54 @@ class Transcript:
     texts: list[tuple[int, str]] = field(default_factory=list)  # (seq, text) of assistant prose
 
 
-def default_transcript(cwd: Path) -> Path:
-    """Newest JSONL in ~/.claude/projects/<mangled cwd>/ — the live session writes it continuously."""
+BRIEF_CALL_RE = re.compile(r"(?:afterburn(?:\.py)?|\$\{?AB\}?)\s+brief\b")
+
+
+def _last_bash_command(path: Path, tail_bytes: int = 2_000_000) -> str | None:
+    """Command of the last main-thread Bash tool_use within the file's tail, or None."""
+    with path.open("rb") as fh:
+        size = fh.seek(0, 2)
+        fh.seek(max(0, size - tail_bytes))
+        lines = fh.read().decode("utf-8", errors="replace").splitlines()
+    if size > tail_bytes:
+        lines = lines[1:]  # first line is cut mid-record
+    for line in reversed(lines):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if rec.get("type") != "assistant" or rec.get("isSidechain"):
+            continue
+        content = rec.get("message", {}).get("content")
+        for b in reversed(content if isinstance(content, list) else []):
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash":
+                return str((b.get("input") or {}).get("command", ""))
+    return None
+
+
+def default_transcript(cwd: Path, wait_s: float = 3.0) -> Path:
+    """The JSONL in ~/.claude/projects/<mangled cwd>/ whose last Bash call is this `brief` run.
+
+    Newest-by-mtime alone picks the wrong session when two share a cwd. The in-flight Bash call
+    identifies its own session, but Claude Code appends it 0-50 ms after the command starts, so
+    poll for up to `wait_s`. With no match (brief run outside Claude Code), fall back to the
+    newest file and say so on stderr.
+    """
     proj = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
-    files = sorted(proj.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not files:
-        die(f"no transcript under {proj}; pass --transcript")
+    deadline = time.monotonic() + wait_s
+    while True:
+        files = sorted(proj.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            die(f"no transcript under {proj}; pass --transcript")
+        for f in files:
+            cmd = _last_bash_command(f)
+            if cmd and BRIEF_CALL_RE.search(cmd):
+                return f
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    print(f"warning: no transcript in {proj} has `afterburn brief` as its last Bash call; "
+          f"using newest {files[0].name} — pass --transcript if that is the wrong session", file=sys.stderr)
     return files[0]
 
 
@@ -518,7 +561,7 @@ def revert_check(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- lint
 
-SECTIONS = ["Scope", "Done-claim audit", "Fixed now", "Open — HIGH premium", "Open — LOW premium",
+SECTIONS = ["Scope", "Task", "Interpretations", "Done-claim audit", "Fixed now", "Open — HIGH premium", "Open — LOW premium",
             "Dumped context", "Searched", "Next most likely failure"]
 BANNED = ["looks good", "should work", "minor", "nit", "consider", "might want to", "in the future we could",
           "probably fine", "seems to"]
@@ -563,6 +606,18 @@ def lint(args: argparse.Namespace) -> int:
     if "Next most likely failure" in inline and not inline["Next most likely failure"] and not _real(bullets.get("Next most likely failure", [])):
         errs.append("**Next most likely failure:** is empty")
 
+    if "Task" in inline and not inline["Task"] and not _real(bullets.get("Task", [])):
+        errs.append("**Task:** is empty — restate the original task before auditing claims")
+    readings = _real(bullets.get("Interpretations", []))
+    if "Interpretations" in bullets and len(readings) < 3:
+        errs.append(f"**Interpretations:** has {len(readings)} reading(s); 0a requires three")
+    for r in readings:
+        if not re.search(r"[—-]\s*assumes\b", r):
+            errs.append(f"interpretation lacks '— assumes <critical assumption>': {r[:90]}")
+    if readings and sum("[BUILT]" in r for r in readings) != 1:
+        errs.append("exactly one interpretation must be tagged [BUILT]")
+    gaps = [r for r in readings if "[GAP]" in r]
+
     audit = _real(bullets.get("Done-claim audit", []))
     if not audit:
         errs.append("Done-claim audit has no claims")
@@ -574,8 +629,8 @@ def lint(args: argparse.Namespace) -> int:
             continue
         if not re.search(r"\(.{4,}\)", m.group(2)):
             errs.append(f"{m.group(1)} without parenthesised evidence/reason: {a[:90]}")
-        elif m.group(1) == "HELD" and not re.search(r"\(.*counter-case:\s*\S.*\)", m.group(2), re.I):
-            errs.append(f"HELD without 'counter-case:' inside the parentheses: {a[:90]}")
+        elif m.group(1) == "HELD" and not re.search(r"\(.{4,}?\bcounter(?:-case)?:\s*\S.{3,}\)", m.group(2), re.I):
+            errs.append(f"HELD without '(evidence; counter-case: strongest case — why it fails)': {a[:90]}")
         weakened += m.group(1) == "WEAKENED"
         falsec += m.group(1) == "FALSE"
 
@@ -597,6 +652,8 @@ def lint(args: argparse.Namespace) -> int:
     for l in low:
         if l.count("—") < 2:
             errs.append(f"LOW item needs file:line — what — fix: {l[:90]}")
+    if gaps and not any("interpretation" in h.lower() for h in high):
+        errs.append("[GAP] interpretation has no HIGH item naming the interpretation gap")
     for item in high + low:
         if not REF_RE.search(item):
             errs.append(f"open item without file:line: {item[:90]}")

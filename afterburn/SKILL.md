@@ -4,16 +4,14 @@ description: Hostile post-completion sweep run in the same session that did the 
 argument-hint: "[scope override — empty = everything the task touched plus one hop]"
 metadata:
   author: "Amo"
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # AFTERBURN
 
 Scope override (empty = everything the task touched, plus one hop out): $ARGUMENTS
 
-```bash
-AB="python3 $HOME/agent-skills/afterburn/scripts/afterburn.py"   # Mac ~/agent-skills, droplet /root/agent-skills
-```
+Every command below runs as `python3 ~/agent-skills/afterburn/scripts/afterburn.py <sub>` (Mac and droplet alike). Type it out in each call: Bash calls do not share shell variables, and zsh does not word-split an unquoted `$VAR`, so an `AB="python3 …"; $AB brief` alias fails with exit 127.
 
 ## Premise
 
@@ -37,7 +35,7 @@ Every finding either gets **fixed now** or gets **written down precisely enough 
 ## Step −1 — Evidence brief
 
 ```bash
-$AB brief                      # add --base <sha> if the task began mid-session; --repo <path> if cwd differs
+python3 ~/agent-skills/afterburn/scripts/afterburn.py brief   # add --base <sha> if the task began mid-session; --repo <path> if cwd differs
 ```
 
 It prints, from the transcript and git: the done-claim docket, every tool error, repeated commands, the test timeline, files edited after the last test run, paths cited in prose but never opened, change set vs base, files edited outside the repo, **foreign dirty files**, callers of changed symbols outside the change set, the governing `CLAUDE.md`/`AGENTS.md`, and the record destination.
@@ -51,13 +49,13 @@ Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects
 
 ## Phase 0 — Prosecute the done-claim
 
-**0a. Was the right task done?** Before auditing any claim, restate the original task in your own words (quote the user's request from the transcript, not your memory of it). List three plausible interpretations, each with its critical assumption. If the one you built against is among them, name it as such and do not privilege it. A task can be flawlessly done under interpretation A and never started under B. If B is at least as plausible as A, that gap is your first HIGH-premium finding. Write all three, even when the task "was clear."
+**0a. Was the right task done?** Before auditing any claim, restate the original task in your own words, from the user's prompt as the transcript has it rather than from your memory of it. Then list three plausible interpretations, each naming the critical assumption behind it. Tag the one you built against `[BUILT]`; do not privilege it. A task can be flawlessly done under interpretation A and not started under interpretation B. If an unbuilt reading is at least as plausible as the built one, tag it `[GAP]`: that gap is your first HIGH-premium finding, and its HIGH item says "interpretation". Write all three. Do not skip this because the task "was clear."
 
-**0b. Audit the docket** line by line. For each claim:
+**0b. Audit each claim.** Take the docket line by line. For each claim:
 
-- **"Tests pass"** → Which tests? Do any exercise the change? Run the revert check:
+- **"Tests pass"** → Which tests? Do any exercise the change? A green suite that does not cover the change is precision measuring the wrong thing. Run the revert check:
   ```bash
-  $AB revert-check --base <base> --test "<project test command>" [--link .venv --link node_modules] [paths...]
+  python3 ~/agent-skills/afterburn/scripts/afterburn.py revert-check --base <base> --test "<project test command>" [--link .venv --link node_modules] [paths...]
   ```
   It runs the suite twice in a throwaway worktree: arm A with your exact working-tree change, arm B with the changed paths restored to base. `COVERS` (exit 0) = tests fail without the change. `DOES_NOT_COVER` (exit 3) = the green suite proves nothing about the change: claim is FALSE. `INCONCLUSIVE` (exit 4) = suite fails in a clean worktree: env leakage, or it was never green. Your tree is never touched, and the worktree is always removed.
 - **"Works" / "verified"** → Verified how? n=1 on the happy path is a good roll, not a verification. Run it again with a hostile input.
@@ -69,7 +67,7 @@ Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects
 
 **0c. Verdict per claim:** `HELD (evidence; counter-case: …)` / `WEAKENED (why)` / `FALSE (why)`.
 
-HELD is not free. For every HELD, write the strongest real case that it is WEAKENED: the one someone who wanted the task to fail would make, not a strawman. If that case stands, change the verdict. Do not soften the counter-case to keep the verdict; the verdict accommodates the counter-case, never the reverse. The linter rejects a HELD without evidence and a `counter-case:` inside the parentheses.
+A HELD verdict costs something. For every claim you mark HELD, write the strongest real case that it is WEAKENED: the one someone who wanted the task to fail would make, not a strawman. Then say why it fails. If the counter-case stands, change the verdict. Do not soften the counter-case to keep the verdict. The counter-case is a committed claim; the verdict follows it, never the reverse. The linter rejects a HELD verdict that has no evidence or no `counter-case:` clause in its parentheses.
 
 ## Phase 1 — Dump the hot context
 
@@ -117,6 +115,11 @@ Rank by premium × severity. Cosmetic items are deleted, not ranked.
 ```
 ### AFTERBURN <YYYY-MM-DD> — <task name>
 **Scope:** <base sha>..<head sha> + <extra files> | warm / cold-RECONSTRUCTED
+**Task:** <the original task restated in your own words>
+**Interpretations:**
+- A: <reading> — assumes <critical assumption> [BUILT]
+- B: <reading> — assumes <critical assumption> <tag [GAP] when at least as plausible as the built reading>
+- C: <reading> — assumes <critical assumption>
 **Done-claim audit:**
 - <claim> → HELD (evidence; counter-case: <strongest case> — <why it fails>) / WEAKENED (why) / FALSE (why)
 **Fixed now:** <commit sha | none>
@@ -135,13 +138,13 @@ Use `- none` for an empty list. Quote the defendant's words in `"..."` or backti
 
 3. **Lint it:**
    ```bash
-   $AB lint <record file> [--repo <root for file:line>]
+   python3 ~/agent-skills/afterburn/scripts/afterburn.py lint <record file> [--repo <root for file:line>]
    ```
-   It fails on: a missing section; an empty Searched; a verdict without parenthesised reason; a HELD without `counter-case:`; a HIGH item without all five fields; an open item without `file:line`; a cited path that does not exist or a line beyond EOF; a Fixed-now sha that is not a commit; banned vocabulary; an unquoted hedge outside an `UNVERIFIED` line. Fix the record until it passes. Do not edit the linter to pass.
+   It fails on: a missing section; an empty Task or Searched; fewer than three interpretations, one without `— assumes`, or not exactly one `[BUILT]`; a `[GAP]` with no HIGH item saying "interpretation"; a verdict without parenthesised reason; a HELD without `counter-case:`; a HIGH item without all five fields; an open item without `file:line`; a cited path that does not exist or a line beyond EOF; a Fixed-now sha that is not a commit; banned vocabulary; an unquoted hedge outside an `UNVERIFIED` line. Fix the record until it passes. Do not edit the linter to pass.
 
-4. **Consistency check.** The audit and scoreboard are the conclusion; Phases 0a–3 are committed claims. The record is inconsistent if a 0c counter-case stands under a HELD, a 0a interpretation gap is missing from the findings, or a HIGH item is neither fixed nor given a reproduction. Fix the conclusion to match the evidence, never the evidence to match the conclusion. Re-lint after any change.
+   **Consistency check, which the linter cannot do for you.** The audit and the scoreboard are the conclusion; Phases 0a through 3 are committed claims. The report is inconsistent if a counter-case in 0c stands while its verdict still says HELD, if an interpretation in 0a exposes a gap that is not in the findings, or if a HIGH item is neither fixed nor carries a reproduction. Fix the conclusion to match the evidence. Never edit the evidence to match the conclusion.
 
-5. **Close with the linter's scoreboard output, verbatim, and nothing after it.** You never type the counts yourself. If open-high is 0, the line before the scoreboard points at the **Searched:** ledger. Silence is not a clean bill.
+4. **Close with the linter's scoreboard output, verbatim, and nothing after it.** You never type the counts yourself. If open-high is 0, the line before the scoreboard points at the **Searched:** ledger. Silence is not a clean bill.
 
 ## Banned vocabulary
 

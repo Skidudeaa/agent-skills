@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -115,6 +117,38 @@ class BriefTests(Base):
         d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
         self.assertEqual(d["done_claim_docket"], ["Done.", "The migration is verified."])
 
+    def test_default_transcript_is_the_session_running_brief(self) -> None:
+        # Two sessions share a cwd; the newer one is busy elsewhere. Newest-mtime picked it.
+        home, work = self.dir / "home", self.dir / "work"
+        work.mkdir()
+        proj = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work.resolve()))
+        proj.mkdir(parents=True)
+
+        def session(name: str, cmd: str, mtime: int) -> Path:
+            p = proj / name
+            p.write_text("\n".join([
+                rec("user", f"prompt in {name}"),
+                rec("assistant", [{"type": "tool_use", "id": "x", "name": "Bash", "input": {"command": cmd}}]),
+            ]) + "\n")
+            os.utime(p, (mtime, mtime))
+            return p
+
+        mine = session("mine.jsonl", 'AB="python3 x/afterburn.py"; $AB brief --json', 1000)
+        session("other.jsonl", "pytest -q", 2000)
+        env = {**os.environ, "HOME": str(home)}
+        out = subprocess.run([sys.executable, str(SCRIPT), "brief", "--json", "--repo", str(work)],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)["transcript"], str(mine))
+        self.assertNotIn("warning", out.stderr)
+
+        mine.write_text(rec("user", "no brief call here") + "\n")
+        os.utime(mine, (1000, 1000))
+        out = subprocess.run([sys.executable, str(SCRIPT), "brief", "--json", "--repo", str(work)],
+                             capture_output=True, text=True, env=env, timeout=30)
+        self.assertTrue(json.loads(out.stdout)["transcript"].endswith("other.jsonl"))
+        self.assertIn("warning: no transcript", out.stderr)
+
 
 class RevertCheckTests(Base):
     def make(self, covered: bool) -> Repo:
@@ -157,9 +191,14 @@ GOOD = """\
 
 ### AFTERBURN 2026-11-03 — fix totals
 **Scope:** abc..def | warm
+**Task:** stop totals doubling when an order is retried
+**Interpretations:**
+- A: dedupe the retry inside calc — assumes calc owns retries [BUILT]
+- B: make the queue idempotent — assumes retries originate upstream
+- C: only correct historical totals — assumes the bug is already fixed live
 **Done-claim audit:**
 - "tests pass" → WEAKENED (suite never imports calc.py; revert check DOES_NOT_COVER)
-- fixed rounding → HELD (revert-check COVERS, run twice; counter-case: suite uses one currency — rounding is currency-independent)
+- fixed rounding → HELD (revert-check COVERS, run twice; counter-case: both runs used one fixture — fixture spans negative and zero totals)
 **Fixed now:** {sha}
 - calc.py:1 — guard zero
 **Open — HIGH premium:**
@@ -212,9 +251,20 @@ class LintTests(Base):
         self.assertViolation(good.replace("- calc.py:1 — stale docstring", "- stale docstring"), "without file:line")
         self.assertViolation(good.replace("**Searched:** calc.py, use.py, git grep total_cost, test suite", "**Searched:**"), "Searched:** is empty")
         self.assertViolation(good.replace(self.sha, "deadbeef"), "not a commit")
-        held = " (revert-check COVERS, run twice; counter-case: suite uses one currency — rounding is currency-independent)"
-        self.assertViolation(good.replace(held, ""), "without parenthesised")
-        self.assertViolation(good.replace(held, " (revert-check COVERS, run twice)"), "HELD without 'counter-case:'")
+        self.assertViolation(good.replace(" (revert-check COVERS, run twice; counter-case: both runs used one fixture — fixture spans negative and zero totals)", ""), "without parenthesised")
+        self.assertViolation(good.replace("; counter-case: both runs used one fixture — fixture spans negative and zero totals", ""), "HELD without")
+        self.assertViolation(good.replace("**Task:** stop totals doubling when an order is retried", "**Task:**"), "Task:** is empty")
+        self.assertViolation(good.replace("- C: only correct historical totals — assumes the bug is already fixed live\n", ""), "has 2 reading(s)")
+        self.assertViolation(good.replace(" [BUILT]", ""), "exactly one interpretation")
+        self.assertViolation(good.replace("— assumes retries originate upstream", "is plausible too"), "lacks '— assumes")
+        self.assertViolation(good.replace("**Interpretations:**\n", ""), "missing section **Interpretations:**")
+
+    def test_gap_requires_high_interpretation_item(self) -> None:
+        good = GOOD.format(sha=self.sha)
+        gap = good.replace("originate upstream", "originate upstream [GAP]")
+        self.assertViolation(gap, "[GAP] interpretation has no HIGH item")
+        fixed = gap.replace("doubles twice on retry", "interpretation B unbuilt: doubles twice on retry")
+        self.assertEqual(self.lint(fixed).returncode, 0, self.lint(fixed).stderr)
         self.assertViolation(good.replace("**Dumped context:**\n", ""), "missing section **Dumped context:**")
 
     def test_quoted_claims_and_unverified_are_exempt(self) -> None:

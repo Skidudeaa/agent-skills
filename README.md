@@ -22,7 +22,7 @@ machine reaches every agent on every machine after a sync.
 | `wiki` | LLM Wiki: persistent markdown knowledge base that compounds across sessions. | Ready |
 | `extract` | Surgical decomposition of a monolith source file into dependency-ordered, behavior-preserving files. | Ready |
 | `plan-handoff` / `plan-build` | End a planning session with a zero-context `PLAN-<slug>.md`; start a build session from it. | Ready |
-| `afterburn` | Right after a task is "done", in the same session: check the done-claim against the session transcript and git, run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
+| `afterburn` | Right after a task is "done", in the same session: list three readings of the task and flag the ones that weren't built, check the done-claim against the session transcript and git (every HELD verdict needs a counter-case), run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
 | `cold-read` | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
 
 ---
