@@ -106,6 +106,21 @@ class BriefTests(Base):
         d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
         self.assertEqual([r["outcome"].split(" ")[0] for r in d["test_runs"]], ["FAILED", "DENIED", "passed"])
 
+    def test_in_flight_test_does_not_hide_earlier_edits(self) -> None:
+        # The edit came after the last finished test; a test started in brief's own call must not mask it.
+        t = self.transcript([
+            rec("user", "go"),
+            rec("assistant", [{"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "pytest -q"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "a", "content": "9 passed"}]),
+            rec("assistant", [{"type": "tool_use", "id": "b", "name": "Edit", "input": {"file_path": "/x/calc.py"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "b", "content": "ok"}]),
+            rec("assistant", [{"type": "tool_use", "id": "c", "name": "Bash",
+                               "input": {"command": "pytest -q && python3 afterburn.py brief"}}]),
+        ])
+        d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
+        self.assertEqual(d["edits_after_last_test"], ["/x/calc.py"])
+        self.assertEqual(d["test_runs"][-1]["outcome"], "IN-FLIGHT")
+
     def test_skill_anchor_uses_same_turn_prose(self) -> None:
         t = self.transcript([
             rec("user", "do the thing"),

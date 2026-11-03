@@ -19,7 +19,7 @@ Python 3.10+):
 | `revert-check --base <sha> --test "<cmd>" [--link .venv] [paths]` | Throwaway detached worktree. Arm A runs tests with the exact working-tree change, arm B with those paths restored to base. Purges `__pycache__` between arms. Always removes the worktree | 0 COVERS, 3 DOES_NOT_COVER, 4 INCONCLUSIVE, 2 usage |
 | `lint <record> [--repo]` | Checks the last `### AFTERBURN` entry: sections present, `file:line` exists and is in range, verdicts have reasons, HIGH items have 5 fields, sha is a real commit, banned words and unquoted hedges. Prints the scoreboard it computed | 0 pass, 1 violations |
 
-Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (12, all pass).
+Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (13, all pass).
 
 2.2.0 (2026-11-03, on top of the parallel 2.1.0 merge efbba0d) takes the three rules from the claude.ai-edited
 text (`~/Downloads/afterburn.tgz`, v1 plus these three, no scripts) and has the linter check each one:
@@ -54,11 +54,10 @@ symlinked folder and does not ship `scripts/`.
    call is `afterburn.py brief`, polling up to 3 s because Claude Code appends the in-flight call 0-50 ms
    after the command starts (measured). No match → newest file plus a stderr warning. Test
    `test_default_transcript_is_the_session_running_brief` fails against the old code.
-2. **[MED] `afterburn.py:325`**: `last_test` is seq-based and still counts an in-flight test
-   started in the same Bash call as `brief`, which hides earlier edits from
-   `edits_after_last_test`. Fix: filter on `c.result_ts` before taking `tests[-1]`, as the mtime
-   path already does.
-3. **[MED] `afterburn.py:417`**: callers come from `git grep -w` only, so Swift protocol
+2. **FIXED 2026-11-03** (was MED, `last_test`): a test call with no result yet is reported as
+   `IN-FLIGHT` and excluded from `last_test`, so a test started in brief's own Bash call no longer
+   hides earlier edits. Test `test_in_flight_test_does_not_hide_earlier_edits` fails against the old code.
+3. **[MED] `afterburn.py:419`**: callers come from `git grep -w` only, so Swift protocol
    conformance, Python `getattr` and JS string routes are missed. Possible fix: a `--callers-cmd`
    hook for Serena/LSP references.
 4. `afterburn.py:41`: `SHELL_WRITE_RE` flags `cp`/`rm` inside read-only pipelines.

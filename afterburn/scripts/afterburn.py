@@ -310,6 +310,8 @@ def brief(args: argparse.Namespace) -> int:
 
     tests = [c for c in t.calls if c.name == "Bash" and TEST_RE.search(str(c.input.get("command", "")))]
     def outcome(c: ToolCall) -> str:
+        if c.result_ts is None:
+            return "IN-FLIGHT"  # started in the same call as brief, or still running: no outcome yet
         if c.result.startswith(DENIED_PREFIX):
             return "DENIED"
         if c.is_error:
@@ -319,7 +321,7 @@ def brief(args: argparse.Namespace) -> int:
     tests = [c for c in tests if not c.result.startswith(DENIED_PREFIX)] + [c for c in tests if c.result.startswith(DENIED_PREFIX)]
     tests.sort(key=lambda c: c.seq)
     out["test_runs"] = [{"seq": c.seq, "outcome": outcome(c), "command": str(c.input["command"])[:240]} for c in tests]
-    tests = [c for c in tests if outcome(c) != "DENIED"]
+    tests = [c for c in tests if outcome(c) not in ("DENIED", "IN-FLIGHT")]
     edits = edited_files(t)
     shell_writes = [c for c in t.calls if c.name == "Bash" and SHELL_WRITE_RE.search(str(c.input.get("command", "")))]
     last_test = tests[-1].seq if tests else -1
