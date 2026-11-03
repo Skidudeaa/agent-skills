@@ -46,6 +46,11 @@ gradients, background images, borders, outlines, shadows, filters, blend modes,
 pseudo-elements, placeholders, icon/SVG paint, overlap of positioned elements onto
 non-ancestors, clipping, geometry, and hover/focus/active states. Page scripts may see
 the attribute mutations of gate C through a MutationObserver.
+
+Before measuring and before the screenshot it waits for fonts, then until for 300 ms no
+finite animation or transition has run (so a fade a timer starts after load is waited
+out) and layout holds still. Infinite animations are measured wherever they are. After
+15 s it measures anyway and prints what was still busy (JSON: "unsettled").
 """
 from __future__ import annotations
 
@@ -70,25 +75,36 @@ MIN_TEXT = 4.5  # WCAG AA body-text floor
 TEXT_DROP = 0.05
 TOP = 25  # rows printed per finding list
 
-# Settles the page deterministically: fonts loaded, finite animations and transitions
-# finished, then layout, element count and text unchanged for 5 consecutive frames.
+# Settles the page: fonts loaded, then 300 ms in which no finite animation or transition
+# runs (one a timer starts after load resets the window, so it is waited out too) and
+# layout, element count and text length hold still. Infinite animations never end and are
+# ignored. Returns what was still busy when the limit ran out, [] when settled.
 _SETTLE_JS = """
-async () => {
-  const limit = (p, what) => Promise.race([p, new Promise((_, no) =>
-    setTimeout(() => no(new Error(what + ' after 15 s')), 15000))]);
-  await limit(document.fonts.ready, 'fonts still loading');
-  const finite = document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime));
-  await limit(Promise.all(finite.map(a => a.finished.catch(() => null))), 'animations still running');
+async (limitMs) => {
   const t0 = performance.now();
-  for (let last = '', same = 0; same < 5;) {
+  const left = () => limitMs - (performance.now() - t0);
+  const fonts = await Promise.race([document.fonts.ready.then(() => true),
+                                    new Promise(r => setTimeout(() => r(false), Math.max(0, left())))]);
+  const label = el => !el ? '?' : el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+    [...el.classList].slice(0, 2).map(c => '.' + c).join('');
+  const busy = () => document.getAnimations().filter(a =>
+    a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime));
+  const layout = () => { const e = document.documentElement;
+    return [e.scrollWidth, e.scrollHeight, document.getElementsByTagName('*').length,
+            document.body ? document.body.innerText.length : 0].join(); };
+  let last = layout(), moved = performance.now(), quiet = performance.now();
+  while (performance.now() - quiet < 300) {
+    if (left() <= 0) return [...(fonts ? [] : ['fonts still loading']),
+      ...busy().map(a => (a.animationName ? 'animation ' + a.animationName : a.transitionProperty ?
+        'transition ' + a.transitionProperty : 'animation') + ' on ' + label(a.effect?.target)),
+      ...(performance.now() - moved < 300 ? ['layout still changing'] : [])];
     await new Promise(r => requestAnimationFrame(r));
-    const e = document.documentElement;
-    const sig = [e.scrollWidth, e.scrollHeight, document.getElementsByTagName('*').length,
-                 document.body ? document.body.innerText.length : 0].join();
-    same = sig === last ? same + 1 : 0;
-    last = sig;
-    if (performance.now() - t0 > 15000) throw new Error('layout still changing after 15 s');
+    const now = layout();
+    if (now !== last) moved = performance.now();
+    if (now !== last || busy().length) quiet = performance.now();
+    last = now;
   }
+  return fonts ? [] : ['fonts still loading'];
 }
 """
 
@@ -233,9 +249,10 @@ def _rgb(c: list[float]) -> tuple[int, ...]:
     return tuple(round(v) for v in c)
 
 
-def settle(page: Page) -> None:
-    """Wait for fonts, finite animations and a layout that holds for 5 frames (no sleeps)."""
-    page.evaluate(_SETTLE_JS)
+def settle(page: Page, limit_ms: int = 15000) -> list[str]:
+    """Wait for fonts, then until for 300 ms no finite animation or transition has run and
+    layout held still. Returns what was still busy if limit_ms ran out ([] when settled)."""
+    return page.evaluate(_SETTLE_JS, limit_ms)
 
 
 def measure(page: Page) -> dict[str, list[dict[str, Any]]]:
@@ -366,6 +383,8 @@ def _print(vp: str, r: dict[str, Any]) -> None:
     a, b, c = r["A"], r["B"], r["C"]
     word = lambda ok: "PASS" if ok else "FAIL"  # noqa: E731
     print(f"== {vp}  painted layers {a['layers']} | text runs {b['runs']} | enabled buttons {c['buttons']}")
+    if r["unsettled"]:
+        print(f"   WARNING not settled, measured anyway: {'; '.join(r['unsettled'])}")
     for what in r["empty"]:
         print(f"   FAIL: no {what} measured (blank page, wrong --ready, or a redirect?)")
     print(f"A surfaces  {word(a['ok'])}  near miss {a['near']} (max {a['max_near']}) | identical fill "
@@ -445,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
                 page.add_style_tag(content=css)
             if args.ready:
                 page.wait_for_selector(args.ready, state="visible")
-            settle(page)
+            unsettled = settle(page)
             base_groups = None
             if baseline is not None:
                 if vp not in baseline:
@@ -454,10 +473,10 @@ def main(argv: list[str] | None = None) -> int:
                     browser.close()
                     return 1
                 base_groups = baseline[vp]
-            results[vp] = check_page(page, args.max_near, args.max_text, base_groups)
+            results[vp] = {**check_page(page, args.max_near, args.max_text, base_groups), "unsettled": unsettled}
             if args.screenshot:
                 # The disabled probe restored the page synchronously; let the restored page paint.
-                settle(page)
+                results[vp]["unsettled"] += [f"before screenshot: {x}" for x in settle(page)]
                 shot = Path(args.screenshot)
                 if len(viewports) > 1:
                     shot = shot.with_name(f"{shot.stem}-{vp}{shot.suffix}")

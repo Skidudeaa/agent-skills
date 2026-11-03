@@ -16,6 +16,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 import zlib
 from collections.abc import Iterator
 from pathlib import Path
@@ -72,6 +73,40 @@ def cli(*args: str) -> tuple[int, dict[str, Any]]:
     """Run check.py as the CLI (a subprocess: Playwright's sync API cannot nest in the browser fixture)."""
     p = subprocess.run([sys.executable, str(ROOT / "check.py"), *args, "--json"], capture_output=True, text=True, timeout=180)
     return p.returncode, json.loads(p.stdout)
+
+
+# Settling. A timer adds .tip 150 ms after load and it fades in over 400 ms (as Census's
+# .nd-tip does); a spinner runs forever and must not hold the measurement up.
+FADE = """<style>
+  body { margin:0; background: rgb(40,40,40); color: #fff; }
+  .tip { height:40px; background: rgb(200,40,40); animation: fade .4s ease-out both; }
+  @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  .spin { width:30px; height:30px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg) } }
+</style>"""
+
+
+def test_settle_waits_for_a_timer_started_fade_but_not_an_infinite_animation(browser: Browser) -> None:
+    page = browser.new_page(viewport={"width": 800, "height": 600})
+    page.set_content(f"""<!doctype html><html><head>{FADE}</head><body><p>text</p><div class="spin"></div>
+      <script>setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div class="tip">tip</div>'), 150)</script>
+      </body></html>""")
+    t0 = time.monotonic()
+    unsettled = check.settle(page)
+    took = time.monotonic() - t0
+    rows = {r["layer"]: r["rgb"] for r in check.measure(page)["layers"]}
+    assert [round(v) for v in rows["div.tip"]] == [200, 40, 40]  # final opacity 1, not mid-fade
+    assert unsettled == [] and took < 3, (unsettled, took)
+
+
+def test_settle_reports_what_is_still_running_when_time_runs_out(browser: Browser, capsys: pytest.CaptureFixture[str]) -> None:
+    page = browser.new_page(viewport={"width": 800, "height": 600})
+    page.set_content(f"""<!doctype html><html><head>{FADE}</head><body><p>text</p>
+      <div class="tip" id="slow" style="animation-duration: 20s">tip</div></body></html>""")
+    unsettled = check.settle(page, limit_ms=600)
+    assert unsettled == ["animation fade on div#slow.tip"]
+    check._print("800x600", {**check.check_page(page, 0, 0, None), "unsettled": unsettled})
+    assert "WARNING not settled, measured anyway: animation fade on div#slow.tip" in capsys.readouterr().out
 
 
 # Gate A: surfaces. Greys on rgb(40,40,40): 41 -> 0.48 dE, 43 -> 1.42, 61 -> 9.65, 62 -> 10.09.
