@@ -1,4 +1,4 @@
-Cold-read: 2026-11-03, sonnet, 22 claims checked (3 wrong), 1 harmful, full
+Cold-read: 2026-11-03, sonnet, 24 claims checked (3 wrong), 2 harmful, full (round 2; fixes in the next commit, no round 3)
 
 # afterburn skill v2: handoff, 2026-11-03
 
@@ -88,8 +88,9 @@ symlinked folder and does not ship `scripts/`.
    copy, and ships no `scripts/`.
 7. **claude.ai skill: re-uploaded, 2.3.0** (synced copy on the droplet updated 2026-11-03 14:49;
    `SKILL.md` and `scripts/` identical to the repo, `tests/` not uploaded). Re-check before any
-   re-upload: `diff -rq ~/.claude/skills/synced/*/afterburn ~/agent-skills/afterburn`. Both
-   `afterburn` and `anthropic-skills:afterburn` load in Claude Code; same text while that diff is empty.
+   re-upload: `diff -rq ~/.claude/skills/synced/*/afterburn ~/agent-skills/afterburn`. In sync it prints only
+   `Only in …/agent-skills/afterburn: tests` (tests are not uploaded). Both `afterburn` and
+   `anthropic-skills:afterburn` load in Claude Code, with the same text while that is the only line.
 8. `~/jan25/omc/afterburnSKILL.md` (Mac only, not on the droplet) is the original v1 draft,
    untracked. Delete when convenient.
 
