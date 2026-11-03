@@ -574,6 +574,8 @@ def lint(args: argparse.Namespace) -> int:
             continue
         if not re.search(r"\(.{4,}\)", m.group(2)):
             errs.append(f"{m.group(1)} without parenthesised evidence/reason: {a[:90]}")
+        elif m.group(1) == "HELD" and not re.search(r"\(.*counter-case:\s*\S.*\)", m.group(2), re.I):
+            errs.append(f"HELD without 'counter-case:' inside the parentheses: {a[:90]}")
         weakened += m.group(1) == "WEAKENED"
         falsec += m.group(1) == "FALSE"
 

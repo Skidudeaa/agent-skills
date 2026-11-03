@@ -4,7 +4,7 @@ description: Hostile post-completion sweep run in the same session that did the 
 argument-hint: "[scope override — empty = everything the task touched plus one hop]"
 metadata:
   author: "Amo"
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # AFTERBURN
@@ -51,7 +51,9 @@ Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects
 
 ## Phase 0 — Prosecute the done-claim
 
-Take the docket line by line. For each claim:
+**0a. Was the right task done?** Before auditing any claim, restate the original task in your own words (quote the user's request from the transcript, not your memory of it). List three plausible interpretations, each with its critical assumption. If the one you built against is among them, name it as such and do not privilege it. A task can be flawlessly done under interpretation A and never started under B. If B is at least as plausible as A, that gap is your first HIGH-premium finding. Write all three, even when the task "was clear."
+
+**0b. Audit the docket** line by line. For each claim:
 
 - **"Tests pass"** → Which tests? Do any exercise the change? Run the revert check:
   ```bash
@@ -65,7 +67,9 @@ Take the docket line by line. For each claim:
 - **Every path in "cited but never opened"** → You described it without reading it. Read it now.
 - **Every tool error** → A claim made after an unexplained error is WEAKENED until the error is explained.
 
-Verdict per claim: `HELD (evidence)` / `WEAKENED (why)` / `FALSE (why)`. HELD needs evidence in parentheses; the linter rejects a bare HELD.
+**0c. Verdict per claim:** `HELD (evidence; counter-case: …)` / `WEAKENED (why)` / `FALSE (why)`.
+
+HELD is not free. For every HELD, write the strongest real case that it is WEAKENED: the one someone who wanted the task to fail would make, not a strawman. If that case stands, change the verdict. Do not soften the counter-case to keep the verdict; the verdict accommodates the counter-case, never the reverse. The linter rejects a HELD without evidence and a `counter-case:` inside the parentheses.
 
 ## Phase 1 — Dump the hot context
 
@@ -114,7 +118,7 @@ Rank by premium × severity. Cosmetic items are deleted, not ranked.
 ### AFTERBURN <YYYY-MM-DD> — <task name>
 **Scope:** <base sha>..<head sha> + <extra files> | warm / cold-RECONSTRUCTED
 **Done-claim audit:**
-- <claim> → HELD (evidence) / WEAKENED (why) / FALSE (why)
+- <claim> → HELD (evidence; counter-case: <strongest case> — <why it fails>) / WEAKENED (why) / FALSE (why)
 **Fixed now:** <commit sha | none>
 - file:line — what was fixed
 **Open — HIGH premium:**
@@ -133,9 +137,11 @@ Use `- none` for an empty list. Quote the defendant's words in `"..."` or backti
    ```bash
    $AB lint <record file> [--repo <root for file:line>]
    ```
-   It fails on: a missing section; an empty Searched; a verdict without parenthesised reason; a HIGH item without all five fields; an open item without `file:line`; a cited path that does not exist or a line beyond EOF; a Fixed-now sha that is not a commit; banned vocabulary; an unquoted hedge outside an `UNVERIFIED` line. Fix the record until it passes. Do not edit the linter to pass.
+   It fails on: a missing section; an empty Searched; a verdict without parenthesised reason; a HELD without `counter-case:`; a HIGH item without all five fields; an open item without `file:line`; a cited path that does not exist or a line beyond EOF; a Fixed-now sha that is not a commit; banned vocabulary; an unquoted hedge outside an `UNVERIFIED` line. Fix the record until it passes. Do not edit the linter to pass.
 
-4. **Close with the linter's scoreboard output, verbatim, and nothing after it.** You never type the counts yourself. If open-high is 0, the line before the scoreboard points at the **Searched:** ledger. Silence is not a clean bill.
+4. **Consistency check.** The audit and scoreboard are the conclusion; Phases 0a–3 are committed claims. The record is inconsistent if a 0c counter-case stands under a HELD, a 0a interpretation gap is missing from the findings, or a HIGH item is neither fixed nor given a reproduction. Fix the conclusion to match the evidence, never the evidence to match the conclusion. Re-lint after any change.
+
+5. **Close with the linter's scoreboard output, verbatim, and nothing after it.** You never type the counts yourself. If open-high is 0, the line before the scoreboard points at the **Searched:** ledger. Silence is not a clean bill.
 
 ## Banned vocabulary
 

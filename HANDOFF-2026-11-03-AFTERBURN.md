@@ -54,10 +54,13 @@ Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (10, all
 4. `afterburn.py:40`: `SHELL_WRITE_RE` flags `cp`/`rm` inside read-only pipelines.
 5. `afterburn.py:176`: the docket keeps markdown fragments (`Safe revert check.**`). Strip `**`
    before splitting.
-6. **Droplet:** `cd /root/agent-skills && ./sync.sh && ./install.sh`.
-7. **Desktop-synced copy** `~/.claude/skills/synced/*/afterburn` was still v1 at handoff. It is
-   app-managed; wait for the app to re-sync. Until then `anthropic-skills:afterburn` in Claude
-   Code is the old text.
+6. **Droplet:** done 2026-11-03. Links point at `/root/agent-skills/afterburn` for claude, agents,
+   codex and gemini. v2.1.0 merged in the uploaded prose package (`afterburn.tgz`): 0a three
+   interpretations, HELD counter-case (linter-enforced), consistency check. The package's own
+   `install.sh` was not run because it `cp`s SKILL.md through the symlink and would overwrite this repo copy.
+7. **Desktop-synced copy** `~/.claude/skills/synced/*/afterburn` on the droplet now holds the
+   uploaded prose-only text (no scripts). `anthropic-skills:afterburn` in Claude Code is that
+   text until the claude.ai skill is re-uploaded from this repo.
 8. `~/jan25/omc/afterburnSKILL.md` is the original v1 draft, untracked. Delete when convenient.
 
 ## First real run (the actual acceptance test)

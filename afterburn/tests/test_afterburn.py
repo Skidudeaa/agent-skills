@@ -159,7 +159,7 @@ GOOD = """\
 **Scope:** abc..def | warm
 **Done-claim audit:**
 - "tests pass" → WEAKENED (suite never imports calc.py; revert check DOES_NOT_COVER)
-- fixed rounding → HELD (revert-check COVERS, run twice)
+- fixed rounding → HELD (revert-check COVERS, run twice; counter-case: suite uses one currency — rounding is currency-independent)
 **Fixed now:** {sha}
 - calc.py:1 — guard zero
 **Open — HIGH premium:**
@@ -212,7 +212,9 @@ class LintTests(Base):
         self.assertViolation(good.replace("- calc.py:1 — stale docstring", "- stale docstring"), "without file:line")
         self.assertViolation(good.replace("**Searched:** calc.py, use.py, git grep total_cost, test suite", "**Searched:**"), "Searched:** is empty")
         self.assertViolation(good.replace(self.sha, "deadbeef"), "not a commit")
-        self.assertViolation(good.replace(" (revert-check COVERS, run twice)", ""), "without parenthesised")
+        held = " (revert-check COVERS, run twice; counter-case: suite uses one currency — rounding is currency-independent)"
+        self.assertViolation(good.replace(held, ""), "without parenthesised")
+        self.assertViolation(good.replace(held, " (revert-check COVERS, run twice)"), "HELD without 'counter-case:'")
         self.assertViolation(good.replace("**Dumped context:**\n", ""), "missing section **Dumped context:**")
 
     def test_quoted_claims_and_unverified_are_exempt(self) -> None:
