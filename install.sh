@@ -30,3 +30,23 @@ for target in "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.gemini/confi
         echo "linked   $dest -> $src"
     done
 done
+
+# Claude Code subagents a skill ships (cold-read/cold-reader.md): any <skill>/<name>.md whose
+# frontmatter has "tools:" is linked as ~/.claude/agents/<name>.md, with the same move-aside rule.
+mkdir -p "$HOME/.claude/agents"
+for agent in "$repo"/*/*.md; do
+    [ "$(basename "$agent")" = SKILL.md ] && continue
+    head -6 "$agent" | grep -q '^tools:' || continue
+    dest="$HOME/.claude/agents/$(basename "$agent")"
+    if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$agent" ]; then
+        echo "ok       $dest"
+        continue
+    fi
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        mkdir -p "$backup/agents"
+        mv "$dest" "$backup/agents/"
+        echo "moved    $dest -> $backup/agents/"
+    fi
+    ln -s "$agent" "$dest"
+    echo "linked   $dest -> $agent"
+done
