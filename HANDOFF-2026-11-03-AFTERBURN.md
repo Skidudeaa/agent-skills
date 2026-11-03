@@ -1,10 +1,13 @@
+Cold-read: 2026-11-03, sonnet, 22 claims checked (3 wrong), 1 harmful, full
+
 # afterburn skill v2: handoff, 2026-11-03
 
-Status: **shipped, never run on a real task.** Source of truth is `~/agent-skills/afterburn/`
-(GitHub `Skidudeaa/agent-skills`). It is linked into `~/.claude/skills`, `~/.agents/skills`,
-`~/.gemini/config/skills` and `~/.codex/skills` on the Mac. It is uploaded to claude.ai as v2
-(`skill_011m7mHaWAEw7UfaGzLFGRHj`, v1 kept in that skill's version history). The droplet does
-not have it yet.
+Status: **2.3.0 (`e2710b2`), shipped, never run on a real task.** Source of truth is
+`~/agent-skills/afterburn/` (GitHub `Skidudeaa/agent-skills`). Commits: `3564ce2` v2, `efbba0d` 2.1.0,
+`b89747f` 2.2.0, `231c067` in-flight fix, `e2710b2` 2.3.0. It is linked into `~/.claude/skills`,
+`~/.agents/skills`, `~/.gemini/config/skills` and `~/.codex/skills` on the Mac and the droplet
+(check: `ls -l ~/.claude/skills/afterburn ~/.agents/skills/afterburn ~/.codex/skills/afterburn ~/.gemini/config/skills/afterburn`).
+The claude.ai skill is `skill_011m7mHaWAEw7UfaGzLFGRHj`; see item 7 for its state.
 
 ## What it is
 
@@ -58,6 +61,10 @@ symlinked folder and does not ship `scripts/`.
    working in `~/repo`), so cwd and every parent are searched, plus any session file written in the last
    2 minutes. Before this, `brief --repo /root/agent-skills` from a session launched in `/root` died with
    "no transcript". Test `test_default_transcript_found_from_launch_dir_ancestor`.
+   Limits: the search follows the shell cwd, not `--repo`; the match needs the literal text
+   `afterburn brief` or `afterburn.py brief` (a wrapper script falls back to newest); two sessions
+   that both ran `brief` within 2 minutes can swap. Check the pick on the first output line
+   (`transcript: …`, or `"transcript"` in `--json`); pass `--transcript` when in doubt.
 2. **FIXED 2026-11-03** (was MED, `last_test`): a test call with no result yet is reported as
    `IN-FLIGHT` and excluded from `last_test`, so a test started in brief's own Bash call no longer
    hides earlier edits. Test `test_in_flight_test_does_not_hide_earlier_edits` fails against the old code.
@@ -68,16 +75,21 @@ symlinked folder and does not ship `scripts/`.
    `; & | ( $( do then else xargs -exec`, optional `sudo`/`env`/`VAR=`), blanks quoted text first,
    ignores `> /dev/null`, and adds heredoc and `-c`/`-e` scripts that call `.write(`/`open(…'w')`/
    `writeFileSync`. On 25,675 Bash commands from droplet transcripts it flags 8,497 (old regex 7,920);
-   the ~790 it stops flagging are greps, sqlite `>` comparisons and quoted text. Test `test_shell_write_detection`.
+   the ~790 it stops flagging are greps, sqlite `>` comparisons and quoted text (one ad-hoc measurement,
+   main-thread and sidechain Bash calls from the first 400 files of `~/.claude/projects/*/`; script not kept).
+   Test `test_shell_write_detection`.
 5. **FIXED 2026-11-03 (2.3.0)**: `claim_docket` strips `**`/`__` before splitting. Test
    `test_docket_strips_bold_markers`.
 6. **Droplet:** done 2026-11-03. Links point at `/root/agent-skills/afterburn` for claude, agents,
    codex and gemini. v2.1.0 merged in the uploaded prose package (`afterburn.tgz`): 0a three
-   interpretations, HELD counter-case (linter-enforced), consistency check. The package's own
-   `install.sh` was not run because it `cp`s SKILL.md through the symlink and would overwrite this repo copy.
-7. **Desktop-synced copy** `~/.claude/skills/synced/*/afterburn` on the droplet now holds the
-   uploaded prose-only text (no scripts). `anthropic-skills:afterburn` in Claude Code is that
-   text until the claude.ai skill is re-uploaded from this repo.
+   interpretations, HELD counter-case (linter-enforced), consistency check. Install with the repo's
+   `~/agent-skills/install.sh` (links every skill, moves obstacles aside, never deletes). Never run the
+   `install.sh` inside `afterburn.tgz`: it `cp`s SKILL.md through the symlink, overwriting the repo
+   copy, and ships no `scripts/`.
+7. **claude.ai skill: re-uploaded, 2.3.0** (synced copy on the droplet updated 2026-11-03 14:49;
+   `SKILL.md` and `scripts/` identical to the repo, `tests/` not uploaded). Re-check before any
+   re-upload: `diff -rq ~/.claude/skills/synced/*/afterburn ~/agent-skills/afterburn`. Both
+   `afterburn` and `anthropic-skills:afterburn` load in Claude Code; same text while that diff is empty.
 8. `~/jan25/omc/afterburnSKILL.md` (Mac only, not on the droplet) is the original v1 draft,
    untracked. Delete when convenient.
 
