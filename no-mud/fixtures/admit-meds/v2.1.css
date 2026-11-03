@@ -1,0 +1,52 @@
+/* Derived OI surface ladder (2026-11-02), behind ENABLE_OI_DEPTH_LADDER.
+
+   The kernel 5.14.0 mapping puts canvas, base and inset 1.9 CIE76 dE apart on
+   night-shift; admit-meds measured 175 near-miss layers of 191
+   (tools/surface_near_miss.py). Owner ruling 2026-10-12: touching surfaces differ by
+   >= 10 dE.
+
+   Content stays near-black and the frame lifts. A first pass lifted the panels instead
+   (void + 48% crater): it met the dE bar but put a brown wash behind everything, cut
+   body text from 8.0:1 to 5.5:1 and made active buttons look disabled (owner:
+   "it makes everything feel blended"). Here panels and buttons keep the kernel's
+   void, so every label in a panel reads exactly as before; the page frame and the
+   fields inside panels lift toward crater (11.9 / 10.1 dE on night-shift), and fields
+   that sit on the frame sink back to void. */
+@layer oi.mapping {
+  .oi-root[data-oi-ladder="derived"] {
+    --oi-surface-canvas: color-mix(in srgb, var(--dr-void), var(--dr-crater) 30%);
+    --oi-surface-base: var(--dr-void);
+    --oi-surface-raised: var(--dr-void);
+    --oi-surface-interactive: var(--dr-void);
+    --oi-surface-inset: color-mix(in srgb, var(--dr-void), var(--dr-crater) 26%);
+    --oi-surface-hover: color-mix(in srgb, var(--dr-void), var(--dr-crater) 34%);
+    --oi-surface-overlay: color-mix(in srgb, var(--dr-void), var(--dr-crater) 34%);
+    --oi-border-subtle: color-mix(in srgb, var(--dr-void), var(--dr-crema) 14%);
+    --oi-border-default: color-mix(in srgb, var(--dr-void), var(--dr-crema) 24%);
+  }
+}
+
+/* Unlayered on purpose: the theme's own unlayered `.dark-roast-night-shift
+   { background-color: var(--dr-void) }` beats every cascade layer, so the page
+   background ignored --oi-surface-canvas until this rule. */
+.oi-root[data-oi-ladder="derived"] {
+  background-color: var(--oi-surface-canvas);
+}
+
+/* Fields on the frame (the admit-meds masthead) sink to void; the lifted inset fill
+   is for fields inside panels and sat 1.8 dE off the frame. */
+.oi-root[data-oi-ladder="derived"] > header :is(input, select, textarea) {
+  background-color: var(--oi-surface-base);
+}
+
+/* v2.1 (2026-11-02): the lifted frame dimmed the masthead title and labels
+   (14.7 -> 12.0:1, 9.6 -> 7.9:1) and the lifted field fills dimmed field values
+   (6.6 -> 5.9:1), measured by no-mud check gate B. The masthead becomes a void bar
+   again, and field text uses the primary ink so values read at least as well as
+   before. */
+.oi-root[data-oi-ladder="derived"] > header {
+  background-color: var(--oi-surface-base);
+}
+.oi-root[data-oi-ladder="derived"] :is(input, select, textarea) {
+  color: var(--oi-text-primary);
+}

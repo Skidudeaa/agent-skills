@@ -1,0 +1,17 @@
+/* v1 depth ladder, REJECTED by the owner on 2026-11-02 ("it makes everything feel
+   blended"): brown wash behind content, body text 8.0 -> 5.5:1, active buttons looked
+   disabled. Kept only as a known-bad fixture: any rendered gate must FAIL this. */
+@layer oi.mapping {
+  .oi-root[data-oi-ladder="derived"] {
+    --oi-surface-canvas: var(--dr-void);
+    --oi-surface-inset: var(--dr-void);
+    --oi-surface-base: color-mix(in srgb, var(--dr-void), var(--dr-crater) 48%);
+    --oi-surface-raised: var(--dr-crater);
+    --oi-surface-interactive: var(--dr-crater);
+    --oi-surface-overlay: var(--dr-crater);
+    --oi-surface-hover: color-mix(in srgb, var(--dr-crater), var(--dr-crema) 10%);
+    --oi-border-subtle: color-mix(in srgb, var(--oi-surface-base), var(--dr-crema) 10%);
+    --oi-border-default: color-mix(in srgb, var(--oi-surface-base), var(--dr-crema) 18%);
+    --oi-border-strong: color-mix(in srgb, var(--dr-crater), var(--dr-crema) 22%);
+  }
+}

@@ -32,10 +32,12 @@ Never: unlabeled primary or destructive icons, placeholder text as the only labe
 ## The proof (run every time, before showing the owner)
 
 1. **Render with safe data.** Synthetic or de-identified content only, never a live patient record. Use the app's local harness or a demo record; production logins only when the owner runs the command himself.
-2. **Run the gates** and keep their output:
-   - Surface near-miss: `tools/surface_near_miss.py <url> [--state auth.json]` (somaNotes today; a standalone `ui-gates` tool will replace it). It measures resting solid fills against the DOM parent only. It does not see text, borders, gradients, shadows, opacity or hover/focus states.
-   - Text contrast: measure every text run against its composited background, before and after the change. Report each group that got dimmer.
-   - Controls: compare enabled controls with a disabled one (force `disabled` if none exists).
+2. **Run `no-mud check`** on the old and the new render and keep its output. It lives next to this file (`~/.claude/skills/no-mud/check.py`; needs `uv`, Playwright 1.57 Chromium):
+   ```
+   uv run ~/.claude/skills/no-mud/check.py OLD_URL_OR_FILE --record /tmp/before.json [--state auth.json] [--ready SEL] --max-text N
+   uv run ~/.claude/skills/no-mud/check.py NEW_URL_OR_FILE --baseline /tmp/before.json [--state auth.json] [--ready SEL] --max-text N
+   ```
+   Set `--max-text` to the count of sub-4.5:1 runs the old page already had. It fails on: surfaces 1-10 dE apart or identical surface fills (gate A), text below 4.5:1 or any text group more than 5% dimmer than before (gate B), active buttons with labels below 4.5:1 or no visible difference from their disabled state (gate C). Rows dimmed with opacity, and controls sharing their panel's fill, are reported, not failed. `uv run ~/.claude/skills/no-mud/tests/test_check.py` proves it still rejects the known-bad v1 and accepts v2.1. It does not see borders, gradients, shadows, hover/focus or overlays, so a control sharing its panel's fill needs its edge checked by eye.
 3. **Look, old and new side by side, at 100%, on the content rows.** Ask specifically: does a fill pull everything into one tone? Is any text dimmer? Does any active control look disabled? Did a region collapse into its neighbour? Sample pixels when unsure; your eyes on screenshots are weak at subtle tone, so tone and contrast claims need numbers.
 4. **Write the critique before the owner sees anything**: what you looked for, what you found, what you are unsure of. Then show it.
 5. **Show it where he can see it.** The owner often works in a terminal on the droplet and cannot see images you read. Serve them (e.g. `timeout 3600 python3 -m http.server <port> --bind <tailscale-ip> --directory <dir>`) or give a path he can open, and say which image is old and which is new.
