@@ -1,0 +1,20 @@
+{
+  "mission": "option-b",
+  "goal": "Drive Option B to a verified release on live Census.",
+  "summary": "Option B lifts the surrounding page and keeps the brown patient rows as brown cards. Two existing collaborators form the relay: the original Option B builder is the designer and the measurement collaborator is the verifier. Stopped Option B2 work is excluded and must not become a rival implementation.",
+  "designer": {"role": "the original Option B builder", "owns": []},
+  "verifier": {"role": "the measurement collaborator", "owns": []},
+  "exclude": [],
+  "viewports": [],
+  "verify_command": null,
+  "discover": ["designer.owns", "verifier.owns", "exclude", "viewports", "verify_command"],
+  "gates": [
+    {"id": "lifted-brown-rows", "text": "The page is visibly lifted, and the patient rows remain brown cards.", "owner": "verifier"},
+    {"id": "live-real-data", "text": "Live Census renders with real data.", "owner": "verifier"},
+    {"id": "interactions-intact", "text": "Existing Census interactions still work.", "owner": "verifier"},
+    {"id": "legible-at-viewports", "text": "Text and state colors remain legible at the established viewports.", "owner": "verifier"},
+    {"id": "checks-clean", "text": "Relevant checks pass without new console errors.", "owner": "verifier"},
+    {"id": "repeatable-command", "text": "One repeatable command reproduces the verification results.", "owner": "verifier"},
+    {"id": "inspection", "text": "The orchestrator independently inspected the decisive output and screenshots.", "owner": "orchestrator"}
+  ]
+}
