@@ -165,12 +165,29 @@ def test_text_floor_and_ratchet(browser: Browser) -> None:
 
 
 def test_baseline_fails_only_groups_dimmer_than_the_tolerance() -> None:
-    rows = [{"sig": s, "fg": [255] * 3, "bg": [0] * 3} for s in ("p.a", "p.b")]  # both 21:1 now
+    rows = [{"sig": s, "inactive": False, "fg": [255] * 3, "bg": [0] * 3} for s in ("p.a", "p.b")]  # both 21:1 now
     g = check.gate_text(rows, 0, {"p.a": 21 / 0.93, "p.b": 21 / 0.97, "p.gone": 9.0})  # a lost 7%, b 3%
     assert [r["sig"] for r in g["dropped_rows"]] == ["p.a"]
     assert g["missing_groups"] == ["p.gone"]  # reported, not failed
     assert not g["ok"]
     assert check.gate_text(rows, 0, {"p.b": 21 / 0.97})["ok"]
+
+
+INACTIVE = "button, [role=button], .hint { display:block; width:120px; height:32px; border:0; background:#000; color:rgb(63,63,63); }"
+
+
+def test_text_in_inactive_controls_is_reported_not_failed(browser: Browser) -> None:
+    off = check.check_page(render(browser, """<p>ok</p><button disabled>Copy</button>
+      <div role="button" aria-disabled="true">Copy</div>
+      <fieldset disabled style="border:0"><span class="hint">x</span></fieldset>""", INACTIVE), 0, 0, None)
+    assert {r["sig"]: r["n"] for r in off["B"]["inactive_rows"]} == {"button": 1, "div": 1, "span.hint": 1}
+    assert all(r["min"] == pytest.approx(2.0, abs=0.1) for r in off["B"]["inactive_rows"])
+    assert (off["B"]["below_floor"], off["B"]["ok"], off["ok"]) == (0, True, True)
+    assert "button" not in off["text_groups"]  # inactive text never enters a record or baseline
+    on = check.check_page(render(browser, "<p>ok</p><button>Copy</button>", INACTIVE), 0, 0, None)
+    assert on["B"]["low_rows"] == [{"sig": "button", "min": pytest.approx(2.0, abs=0.1), "n": 1}]
+    assert on["B"]["inactive"] == 0 and not on["B"]["ok"]
+    assert on["C"]["low_label"] == 1 and not on["C"]["ok"]
 
 
 def test_missing_or_unreadable_baseline_is_a_named_failure(tmp_path: Path) -> None:

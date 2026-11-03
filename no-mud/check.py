@@ -29,7 +29,9 @@ Gates (exit 1 if any fails, or if a viewport paints no layers or no text):
               painted background, ancestor opacity included. Runs below 4.5:1 are counted;
               more than --max-text fails. With --baseline, runs are grouped by element
               signature (tag + first class) and a group fails when its lowest contrast is
-              more than 5% below the baseline's (TEXT_DROP).
+              more than 5% below the baseline's (TEXT_DROP). Text inside an inactive
+              control (:disabled, [aria-disabled=true], a disabled fieldset) is only
+              reported: WCAG 1.4.3 exempts inactive UI components.
   C controls  every enabled, visible button, input[type=button|submit|reset] and
               [role=button]: label >= 4.5:1 on its fill, and its forced disabled state
               (disabled and aria-disabled set with transitions off, measured, attributes
@@ -145,12 +147,14 @@ _MEASURE_JS = """
   }
 
   const texts = [];
+  // :disabled covers form controls and a disabled fieldset with everything inside it.
+  const INACTIVE = ':disabled, [aria-disabled=true]';
   const run = el => {
     const cs = getComputedStyle(el);
     const [w, h] = size(el);
     const s = stateOf(el);
     if (!w || !h || cs.visibility !== 'visible' || s.k === 0) return;
-    texts.push({sig: sig(el), fg: shown(s, over(rgba(cs.color), s.loc)), bg: shown(s, s.loc)});
+    texts.push({sig: sig(el), inactive: !!el.closest(INACTIVE), fg: shown(s, over(rgba(cs.color), s.loc)), bg: shown(s, s.loc)});
   };
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
@@ -269,9 +273,11 @@ def gate_surfaces(layers: list[dict[str, Any]], max_near: int) -> dict[str, Any]
 
 
 def text_groups(texts: list[dict[str, Any]]) -> dict[str, float]:
-    """Lowest contrast per element signature."""
+    """Lowest contrast per element signature, over text outside inactive controls."""
     groups: dict[str, float] = {}
     for t in texts:
+        if t["inactive"]:
+            continue
         r = contrast(t["fg"], t["bg"])
         groups[t["sig"]] = min(r, groups.get(t["sig"], r))
     return {g: round(r, 3) for g, r in sorted(groups.items())}
@@ -279,8 +285,14 @@ def text_groups(texts: list[dict[str, Any]]) -> dict[str, float]:
 
 def gate_text(texts: list[dict[str, Any]], max_text: int, baseline: dict[str, float] | None) -> dict[str, Any]:
     """Gate B. Runs below 4.5:1 (fail beyond max_text), and with a baseline every group
-    whose lowest contrast fell more than TEXT_DROP below it."""
-    low = Counter(t["sig"] for t in texts if contrast(t["fg"], t["bg"]) < MIN_TEXT)
+    whose lowest contrast fell more than TEXT_DROP below it. Text inside an inactive
+    control is only reported (WCAG 1.4.3 exempts inactive UI components)."""
+    low = Counter(t["sig"] for t in texts if not t["inactive"] and contrast(t["fg"], t["bg"]) < MIN_TEXT)
+    inactive: dict[str, list[float]] = {}
+    for t in texts:
+        if t["inactive"]:
+            inactive.setdefault(t["sig"], []).append(contrast(t["fg"], t["bg"]))
+    inactive_rows = [{"sig": g, "min": round(min(v), 3), "n": len(v)} for g, v in sorted(inactive.items())]
     groups = text_groups(texts)
     low_rows = sorted(({"sig": g, "min": groups[g], "n": n} for g, n in low.items()), key=lambda r: (r["min"], r["sig"]))
     dropped, missing = [], []
@@ -292,7 +304,8 @@ def gate_text(texts: list[dict[str, Any]], max_text: int, baseline: dict[str, fl
     n_low = sum(low.values())
     return {"ok": n_low <= max_text and not dropped, "runs": len(texts), "groups": len(groups),
             "below_floor": n_low, "max_text": max_text, "baseline": baseline is not None,
-            "low_rows": low_rows, "dropped_rows": dropped, "missing_groups": missing}
+            "inactive": sum(r["n"] for r in inactive_rows), "low_rows": low_rows, "dropped_rows": dropped,
+            "missing_groups": missing, "inactive_rows": inactive_rows}
 
 
 def gate_controls(buttons: list[dict[str, Any]]) -> dict[str, Any]:
@@ -356,11 +369,14 @@ def _print(vp: str, r: dict[str, Any]) -> None:
         for x in a[kind][:TOP]:
             print(f"   {tag:12s} dE {x['dE']:4.1f} x{x['n']:<3d} {x['layer']} rgb{x['rgb']}  on  {x['under']} rgb{x['under_rgb']}")
     base = f" | groups >{TEXT_DROP:.0%} dimmer than baseline {len(b['dropped_rows'])}" if b["baseline"] else ""
-    print(f"B text      {word(b['ok'])}  below {MIN_TEXT}:1 {b['below_floor']} (max {b['max_text']}) | groups {b['groups']}{base}")
+    print(f"B text      {word(b['ok'])}  below {MIN_TEXT}:1 {b['below_floor']} (max {b['max_text']}) | groups {b['groups']}{base}"
+          f" | in inactive controls {b['inactive']} (reported)")
     for x in b["dropped_rows"][:TOP]:
         print(f"   dimmer   {x['sig']:28s} {x['was']:5.2f} -> {x['now']:5.2f} ({x['change']:+.1%})")
     for x in b["low_rows"][:TOP]:
         print(f"   low      {x['sig']:28s} {x['min']:5.2f}:1 x{x['n']}")
+    for x in b["inactive_rows"][:TOP]:
+        print(f"   inactive {x['sig']:28s} {x['min']:5.2f}:1 x{x['n']}")
     if b["missing_groups"]:
         print(f"   baseline groups not on this page: {', '.join(b['missing_groups'][:TOP])}")
     print(f"C controls  {word(c['ok'])}  label < {MIN_TEXT}:1 {c['low_label']} | disabled within {MIN_STEP:g} dE "
