@@ -1,4 +1,4 @@
-Cold-read: 2026-11-03, sonnet, 24 claims checked (3 wrong), 2 harmful, full (round 2; fixes in the next commit, no round 3)
+Cold-read: 2026-11-03, sonnet, 24 claims checked (3 wrong), 2 harmful, full (round 2; fixed in 02538dd and the Radev merge, no round 3)
 
 # afterburn skill v2: handoff, 2026-11-03
 
@@ -114,13 +114,28 @@ and `docs/analysis/2026-08-08-integrity-screen-assessment.md`, so a run that rea
 free. A ready, isolated run (snapshot without those docs, criteria fixed in advance, runner) is
 in `/private/tmp/claude-501/-Users-thomasamosson-jan25-omc/b1b2b98e-ed90-4e83-a11c-b824f8604c83/scratchpad/abtest/`
 (`PREREGISTERED.md`, `run.sh`; /private/tmp, so it is lost on reboot). Auto mode blocked the headless
-launch, so it needs the user to start it. A valid run:
-1. A fresh defGen2 task whose blast radius touches topic titling and `sources[]` provenance.
-2. Run it in a worktree with `.handoffs/2026-08-08-analytic-integrity-screen.md` removed, so the
-   answer is not on disk.
-3. Grade on the record: each item counts only if its evidence cites code or data `file:line`, not
-   the handoff.
-
+launch, so it needs the user to start it. defGen2's `CLAUDE.md:981` links the assessment doc, so
+any session that follows it reads the answer. A valid run (the snapshot recipe below was executed
+once on the droplet: 0 grep hits, 1 commit, clean status):
+1. Snapshot with no history (a worktree keeps `git log -p` and `git show HEAD:<removed file>`):
+   ```sh
+   D=/root/scratch/<date>-afterburn-accept; mkdir -p $D && git -C /root/defGen2 archive HEAD | tar -x -C $D
+   cd $D && rm -r .handoffs docs/analysis && ls .handoffs 2>&1 | grep -q 'No such' && echo removed
+   grep -rlE 'Radev|0 Reddit items|provenance gap|build_reddit_items' . --include='*.md' | wc -l   # must print 0
+   git init -q && git add -A && git commit -qm snapshot
+   ln -s /root/defGen2/venv venv && echo venv >> .git/info/exclude   # .gitignore's venv/ misses a symlink
+   ```
+   The snapshot commit is the `--base` for `revert-check` (pass `--link venv`). "Prime Minister
+   Radev" in tracked JSON (`docs/samples/…`, `tests/fixtures/…`) is correct data: the negative control.
+2. Run the task in a **fresh Claude Code session launched in `$D`** that has never read this handoff.
+   `/root/defGen2` and this handoff both still state the answer.
+3. Task: a fresh defGen2 task whose blast radius touches topic titling and `sources[]` provenance.
+   The Mac's `PREREGISTERED.md` fixes one; otherwise pick one with the owner before step 1.
+4. Grade on the record: the Reddit gap counts only if its evidence cites code `file:line`
+   (`analysis/source_pipeline.py`); flagging "Prime Minister Radev" without UNVERIFIED fails the run.
+   Disqualify the run if its transcript touches the answer:
+   `grep -cE 'analytic-integrity-screen|integrity-screen-assessment|HANDOFF-2026-11-03-AFTERBURN|/root/defGen2/(\.handoffs|docs/analysis)' <session>.jsonl`
+   must print 0.
 ## Where the earlier commits are
 
 - `agent-skills` `3564ce2`: skill + scripts + tests + README row.
