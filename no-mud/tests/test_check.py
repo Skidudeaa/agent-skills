@@ -232,7 +232,22 @@ def test_controls_label_contrast_and_disabled_lookalikes(browser: Browser) -> No
     assert set(problems) == {"button.lookalike", "button.faint"}
     assert problems["button.lookalike"][0].startswith("disabled looks enabled")
     assert problems["button.faint"][0].startswith("label")
+    assert c["no_disabled_style"] == 0  # the probe reached every disabled style, aria-disabled included
     assert not c["ok"]
+
+
+def test_no_disabled_style_is_reported_but_a_faint_one_fails(browser: Browser) -> None:
+    css = BUTTONS + """.plain, .weak { background: rgb(30,90,200); color: #fff; }
+      .weak:disabled { background: rgb(45,105,215); }"""
+    alone = check.gate_controls(check.measure(render(browser, '<button class="plain">a</button>', css))["buttons"])
+    assert (alone["ok"], alone["failing"], alone["no_disabled_style"]) == (True, 0, 1)
+    assert alone["no_disabled_style_rows"] == [{"control": "button.plain", "n": 1}]
+    both = check.gate_controls(check.measure(render(browser, """<button class="plain">a</button>
+      <button class="weak">b</button>""", css))["buttons"])
+    (row,) = both["rows"]
+    assert row["control"] == "button.weak" and row["problems"][0].startswith("disabled looks enabled")
+    assert 1 <= row["fill_dE"] < 10 and row["label_dE"] < 1  # a disabled style exists, but too faint
+    assert both["no_disabled_style"] == 1 and not both["ok"]
 
 
 def test_disabled_probe_restores_exactly_and_fires_nothing(browser: Browser) -> None:

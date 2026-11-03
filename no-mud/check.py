@@ -36,7 +36,9 @@ Gates (exit 1 if any fails, or if a viewport paints no layers or no text):
               [role=button]: label >= 4.5:1 on its fill, and its forced disabled state
               (disabled and aria-disabled set with transitions off, measured, attributes
               restored exactly; nothing is clicked) must differ from enabled by >= 10 dE
-              in label colour or fill.
+              in label colour or fill. A button whose forced disabled state changes
+              neither (both < 1 dE) has no disabled style at all, because the page never
+              disables it: reported, not failed.
 
 Scope: resting state only. Solid background-color fills composited down the DOM parent
 chain with alpha and opacity; the canvas under <html> is taken as white. Not measured:
@@ -309,16 +311,20 @@ def gate_text(texts: list[dict[str, Any]], max_text: int, baseline: dict[str, fl
 
 
 def gate_controls(buttons: list[dict[str, Any]]) -> dict[str, Any]:
-    """Gate C. Enabled label contrast >= 4.5:1, and enabled vs forced-disabled >= 10 dE in
-    label colour or fill."""
+    """Gate C. Enabled label contrast >= 4.5:1, and a disabled style that differs from
+    enabled by >= 10 dE in label colour or fill. No disabled style at all (both < 1 dE;
+    lead decision 2026-11-02 after a live Census run) is reported, not failed."""
     rows = []
+    no_style: Counter = Counter()
     for b in buttons:
         en, dis = b["enabled"], b["disabled"]
         ratio = contrast(en["label"], en["fill"])
         d_label, d_fill = delta_e(en["label"], dis["label"]), delta_e(en["fill"], dis["fill"])
+        if max(d_label, d_fill) < SAME:
+            no_style[b["control"]] += 1
         problems = ([f"label {ratio:.2f}:1 < {MIN_TEXT}"] if ratio < MIN_TEXT else []) + \
                    ([f"disabled looks enabled (label dE {d_label:.1f}, fill dE {d_fill:.1f})"]
-                    if max(d_label, d_fill) < MIN_STEP else [])
+                    if SAME <= max(d_label, d_fill) < MIN_STEP else [])
         if problems:
             rows.append({"control": b["control"], "label_ratio": round(ratio, 2), "label_dE": round(d_label, 1),
                          "fill_dE": round(d_fill, 1), "problems": problems})
@@ -327,7 +333,8 @@ def gate_controls(buttons: list[dict[str, Any]]) -> dict[str, Any]:
     return {"ok": not rows, "buttons": len(buttons), "failing": len(rows),
             "low_label": sum(r["label_ratio"] < MIN_TEXT for r in rows),
             "looks_enabled_when_disabled": sum(any(p.startswith("disabled") for p in r["problems"]) for r in rows),
-            "rows": fails}
+            "no_disabled_style": sum(no_style.values()), "rows": fails,
+            "no_disabled_style_rows": [{"control": k, "n": n} for k, n in sorted(no_style.items(), key=lambda t: (-t[1], t[0]))]}
 
 
 def check_page(page: Page, max_near: int, max_text: int, baseline: dict[str, float] | None) -> dict[str, Any]:
@@ -380,9 +387,11 @@ def _print(vp: str, r: dict[str, Any]) -> None:
     if b["missing_groups"]:
         print(f"   baseline groups not on this page: {', '.join(b['missing_groups'][:TOP])}")
     print(f"C controls  {word(c['ok'])}  label < {MIN_TEXT}:1 {c['low_label']} | disabled within {MIN_STEP:g} dE "
-          f"of enabled {c['looks_enabled_when_disabled']}")
+          f"of enabled {c['looks_enabled_when_disabled']} | no disabled style {c['no_disabled_style']} (reported)")
     for x in c["rows"][:TOP]:
         print(f"   x{x['n']:<3d} {x['control']}: {'; '.join(x['problems'])}")
+    for x in c["no_disabled_style_rows"][:TOP]:
+        print(f"   no disabled style x{x['n']:<3d} {x['control']}")
     failed = [g for g in "ABC" if not r[g]["ok"]] + (["empty"] if r["empty"] else [])
     print(f"RESULT {vp} {'PASS' if r['ok'] else 'FAIL (' + ', '.join(failed) + ')'}")
 
