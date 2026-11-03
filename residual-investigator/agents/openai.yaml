@@ -1,0 +1,6 @@
+interface:
+  display_name: "Residual Investigator"
+  short_description: "Compile omission and conditional defects into mechanical warrant"
+  default_prompt: "Run a bounded residual investigation against the exact frozen target. Write canonical state through Casefile, preserve competing predictions, and claim root cause only after compiler-derived counterfactual proof."
+policy:
+  allow_implicit_invocation: false

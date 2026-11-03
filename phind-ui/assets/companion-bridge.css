@@ -1,0 +1,25 @@
+/* Paint @dark-roast/companion-ui with the host's --oi-* semantic roles.
+   companion-ui 0.3.0 ships a fixed cool slate palette on .dr-companion and
+   never reads --oi-*; inside an .oi-root that renders as a foreign surface.
+   Import after '@dark-roast/companion-ui/css'. Unlayered on purpose: the
+   companion stylesheet is unlayered, and this selector outranks its
+   `.dr-companion` declarations by specificity.
+
+   Fonts are left alone: companion-ui loads "DM Sans Variable" itself. */
+.oi-root .dr-companion {
+  --drc-canvas: var(--oi-surface-canvas);
+  --drc-base: var(--oi-surface-base);
+  --drc-raised: var(--oi-surface-raised);
+  --drc-interactive: var(--oi-surface-interactive);
+  --drc-border: var(--oi-border-default);
+  --drc-strong-border: var(--oi-border-strong);
+  --drc-ink: var(--oi-text-primary);
+  --drc-body: var(--oi-text-body);
+  --drc-muted: var(--oi-text-muted);
+  --drc-amber: var(--oi-accent-primary);      /* editing tone, accept */
+  --drc-teal: var(--oi-status-positive);      /* additive */
+  --drc-violet: var(--oi-status-informational); /* planning tone */
+  --drc-blue: var(--oi-text-link);            /* conversation tone, links, focus outline */
+  --drc-negative: var(--oi-status-negative);  /* reject */
+  --drc-mono: var(--oi-typography-mono);
+}

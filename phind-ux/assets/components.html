@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>phind-ux reference components (v2)</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tokens.css">
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; }
+  .demo-shell { flex: 1; min-height: 0; }
+  .px-sidebar.demo { width: 210px; flex-shrink: 0; }
+  .demo-extras { border-top: 1px solid var(--px-border); padding: var(--px-s4); display: flex; gap: var(--px-s6); align-items: flex-start; flex-wrap: wrap; }
+  .demo-label { margin: 0 0 var(--px-s2); }
+</style>
+</head>
+<body class="px-app">
+
+<!-- Primary reference: the anchored chat shell.
+     Note what is ABSENT: no uppercase YOU/ASSISTANT captions — role is carried
+     by structure (user = plain bold text, assistant = bordered card). -->
+<div class="px-shell demo-shell">
+  <nav class="px-sidebar demo">
+    <button class="px-sidebar-item px-selected">Refactor sentinel poller</button>
+    <button class="px-sidebar-item">Debounce the status endpoint</button>
+    <button class="px-sidebar-item">Explain tokenizer diff</button>
+  </nav>
+  <main class="px-main">
+    <div class="px-scroll">
+      <div class="px-content">
+        <div class="px-msg px-msg--user">how do I debounce the status endpoint?</div>
+        <div class="px-msg">
+          <p>Debounce at the poller level rather than inside the request handler:</p>
+          <pre class="px-code">const poll = debounce(fetchStatus, 400, { leading: true });</pre>
+          <p>With <code>leading: true</code> the first call fires immediately, then rapid subsequent calls are suppressed for 400ms — the UI feels instant without hammering the endpoint.</p>
+        </div>
+        <div class="px-msg px-msg--user">show me the retry version</div>
+        <div class="px-msg px-msg--streaming">
+          <p>Wrap the fetch in a retry helper and keep the same debounce seam. The key detail is backing off between attempts&hellip;</p>
+        </div>
+        <div style="text-align:center; padding: var(--px-s3);"><span class="px-dots"></span></div>
+      </div>
+    </div>
+    <div class="px-composer-row">
+      <div class="px-content">
+        <div style="margin-bottom: var(--px-s2);">
+          <span class="px-micro" style="margin-right: var(--px-s2);">Scope</span>
+          <span class="px-pill-group">
+            <button class="px-pill" aria-pressed="true">Codebase</button>
+            <button class="px-pill">This file</button>
+            <button class="px-pill">Selection</button>
+            <button class="px-pill" disabled>Web</button>
+          </span>
+        </div>
+        <div class="px-input-shell">
+          <textarea rows="2" placeholder="Ask anything… Type @ to add files, @web to search"></textarea>
+        </div>
+        <div class="px-micro" style="margin-top: var(--px-s2);">
+          <span class="px-kbd">Enter</span> send &nbsp;·&nbsp;
+          <span class="px-kbd">⇧Enter</span> newline &nbsp;·&nbsp;
+          <span class="px-kbd">⌘I</span> new chat with selection &nbsp;·&nbsp;
+          <span class="px-kbd">⌘⇧I</span> add selection to chat
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Secondary reference strip: components not in the shell above -->
+<div class="demo-extras">
+  <div>
+    <p class="px-micro demo-label">Diff proposal — accept/reject contract, partials included</p>
+    <div class="px-msg" style="max-width: 520px; margin: 0;">
+      <pre class="px-code" style="margin-top:0;"><span style="color:#ff5555">- const status = await fetch(url).then(r => r.json())</span>
+<span style="color:#50fa7b">+ const status = await fetchWithRetry(url, { retries: 3 })</span></pre>
+      <div class="px-diff-actions">
+        <button class="px-btn px-btn--accept">Accept all</button>
+        <button class="px-btn">Reject all</button>
+        <button class="px-btn">Accept hunk</button>
+        <button class="px-btn">Reject hunk</button>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="px-micro demo-label">Quiet input — secondary inputs get no gradient</p>
+    <div class="px-input-shell px-input-shell--quiet" style="width: 300px;">
+      <input type="text" placeholder="Filter history…">
+    </div>
+    <p class="px-micro demo-label" style="margin-top: var(--px-s4);">Buttons — green reserved for additive actions</p>
+    <button class="px-btn px-btn--primary">Primary</button>
+    <button class="px-btn px-btn--accept">Add file</button>
+    <button class="px-btn">Neutral</button>
+  </div>
+</div>
+
+</body>
+</html>

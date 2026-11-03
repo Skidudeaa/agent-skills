@@ -1,0 +1,338 @@
+/**
+ * phind-ux tokens v2 — distilled from the Phind VS Code extension v0.25.4 (2024).
+ * v2 adds the structural skeleton (typography, spacing rhythm, borders, layout)
+ * that carries most of the visual quality. Copy this file into your project.
+ *
+ * The bones, in order of importance:
+ *   1. Real typeface + scale (DM Sans, 1.0625rem body, 1.6 line-height)
+ *   2. Tight spacing rhythm (4/8/12/16/24/32) — dense, not airy
+ *   3. Hairline borders define surfaces — cards are objects, not gray smears
+ *   4. Hierarchy from structure (alignment, background, border), never from
+ *      uppercase micro-labels captioning every element
+ *   5. Anchored layout: sidebar borders the content column; input pinned bottom
+ */
+
+/* Load DM Sans if the project doesn't bundle it:
+   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet"> */
+
+:root {
+  /* Surfaces: exactly three levels + two special cases. Do not add more. */
+  --px-bg: #171719;
+  --px-surface: #303133;
+  --px-elevated: #46484a;
+  --px-sidebar: #28282b;
+  --px-selected: #363845;
+
+  /* Hairline borders — this is what makes surfaces read as objects. */
+  --px-border: rgba(87, 90, 123, 0.35);      /* #575a7b at low alpha */
+  --px-border-strong: #575a7b;
+
+  /* Text */
+  --px-text: #e8eaec;
+  --px-text-muted: #bdc1c6;
+  --px-text-dim: #9b9b9b;
+  --px-link: #8ab4f5;
+
+  /* Accent — one blue family. Green only for additive actions. */
+  --px-accent: #5b74e3;
+  --px-accent-text: #6782fa;
+  --px-add: #71b680;
+  --px-add-hover: #84c191;
+  --px-add-active: #619b6d;
+
+  /* Pill states */
+  --px-pill-rest: #303133;
+  --px-pill-hover: #5f5f5f;
+  --px-pill-active: #212121;
+  --px-pill-selected: #4c4c4c;
+  --px-pill-disabled: #5e5e5e;
+
+  /* Typography — Phind shipped DM Sans at a generous base size. */
+  --px-font: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --px-font-mono: "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --px-font-size: 1.0625rem;     /* 17px — website used 1.125rem; panels sit slightly tighter */
+  --px-line-height: 1.6;
+  --px-fs-h1: 2.25rem;
+  --px-fs-h2: 1.75rem;
+  --px-fs-h3: 1.25rem;
+  --px-fs-h4: 1.125rem;
+  --px-fs-small: 88%;
+  --px-fs-micro: 0.8125rem;      /* metadata, hints, keycaps */
+
+  /* Spacing rhythm — tight and consistent. */
+  --px-s1: 4px;
+  --px-s2: 8px;
+  --px-s3: 12px;
+  --px-s4: 16px;
+  --px-s5: 24px;
+  --px-s6: 32px;
+
+  /* Radii — .5rem is the workhorse; 1rem for hero surfaces; pills fully round. */
+  --px-radius: 0.5rem;
+  --px-radius-lg: 1rem;
+  --px-radius-pill: 9999px;
+
+  /* Code blocks (Dracula-adjacent) */
+  --px-code-bg: #282a36;
+  --px-code-radius: 0.3em;
+
+  /* The single permitted gradient: primary input border only. */
+  --px-input-gradient: linear-gradient(to right, #ed6e61, #6359e1);
+  --px-input-radius: 12px;
+  --px-input-border-w: 3px;
+
+  /* Motion: layout 300ms, hover 100ms, streaming loops 1s. Nothing bouncy. */
+  --px-t-layout: 300ms ease;
+  --px-t-hover: 100ms ease-in-out;
+  --px-t-stream: 1s;
+  --px-loader: #9880ff;
+
+  --px-content-max: 760px;
+}
+
+/* ---------- Base ---------- */
+
+.px-app {
+  background: var(--px-bg);
+  color: var(--px-text);
+  font-family: var(--px-font);
+  font-size: var(--px-font-size);
+  line-height: var(--px-line-height);
+  -webkit-font-smoothing: antialiased;
+}
+
+.px-app a { color: var(--px-link); text-decoration: none; }
+.px-app a:hover { text-decoration: underline; }
+.px-app h1 { font-size: var(--px-fs-h1); font-weight: 700; line-height: 1.2; }
+.px-app h2 { font-size: var(--px-fs-h2); font-weight: 700; line-height: 1.25; }
+.px-app h3 { font-size: var(--px-fs-h3); font-weight: 500; line-height: 1.3; }
+.px-app h4 { font-size: var(--px-fs-h4); font-weight: 500; }
+.px-muted { color: var(--px-text-muted); }
+.px-small { font-size: var(--px-fs-small); }
+.px-micro { font-size: var(--px-fs-micro); color: var(--px-text-dim); }
+.px-content { max-width: var(--px-content-max); margin: 0 auto; width: 100%; }
+
+/* ---------- Layout shell ----------
+   Sidebar and main column are joined by a hairline, not floating apart.
+   The composer is pinned to the bottom of the main column. */
+
+.px-shell { display: flex; height: 100%; min-height: 0; }
+
+.px-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--px-bg);
+}
+
+.px-scroll { flex: 1; overflow-y: auto; padding: var(--px-s5) var(--px-s4); }
+
+.px-composer-row {
+  padding: var(--px-s3) var(--px-s4) var(--px-s4);
+  border-top: 1px solid var(--px-border);
+}
+
+/* ---------- Messages ----------
+   Hierarchy from structure, not labels: user turns are plain text set slightly
+   inset with heavier weight; assistant turns are bordered surface cards.
+   Do NOT caption each message with uppercase "YOU"/"ASSISTANT" labels. */
+
+.px-msg {
+  background: var(--px-surface);
+  border: 1px solid var(--px-border);
+  border-radius: var(--px-radius);
+  padding: var(--px-s4);
+  margin-bottom: var(--px-s4);
+}
+
+.px-msg > :first-child { margin-top: 0; }
+.px-msg > :last-child { margin-bottom: 0; }
+.px-msg p { margin: 0 0 var(--px-s3); color: var(--px-text-muted); }
+.px-msg p:last-child { margin-bottom: 0; }
+
+.px-msg--user {
+  background: transparent;
+  border: none;
+  color: var(--px-text);
+  font-weight: 500;
+  padding: var(--px-s2) var(--px-s1);
+  margin-bottom: var(--px-s3);
+}
+
+/* Attach while tokens are streaming; remove when complete. */
+.px-msg--streaming { animation: px-streaming var(--px-t-stream) infinite; }
+
+@keyframes px-streaming {
+  0%   { outline: 2px solid rgba(255, 255, 255, 0); }
+  50%  { outline: 2px solid rgba(255, 255, 255, 0.1); }
+  100% { outline: 2px solid rgba(255, 255, 255, 0); }
+}
+
+/* ---------- Dot-flashing loader (pre-first-token) ---------- */
+
+.px-dots {
+  display: inline-block;
+  position: relative;
+  width: 10px; height: 10px;
+  border-radius: 5px;
+  background: var(--px-loader);
+  animation: px-dot-flash var(--px-t-stream) infinite linear alternate;
+  animation-delay: 0.5s;
+  margin: 0 15px;
+}
+.px-dots::before, .px-dots::after {
+  content: "";
+  position: absolute; top: 0;
+  width: 10px; height: 10px;
+  border-radius: 5px;
+  background: var(--px-loader);
+  animation: px-dot-flash var(--px-t-stream) infinite alternate;
+}
+.px-dots::before { left: -15px; animation-delay: 0s; }
+.px-dots::after  { left: 15px;  animation-delay: 1s; }
+
+@keyframes px-dot-flash {
+  0% { background: var(--px-loader); }
+  50%, 100% { background: rgba(152, 128, 255, 0.2); }
+}
+
+/* ---------- Code blocks ---------- */
+
+.px-code {
+  background: var(--px-code-bg);
+  border-radius: var(--px-code-radius);
+  padding: var(--px-s3) var(--px-s4);
+  overflow-x: auto;
+  display: block;
+  font-family: var(--px-font-mono);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: var(--px-s3) 0;
+}
+
+.px-msg code:not(.px-code) {
+  font-family: var(--px-font-mono);
+  font-size: 0.85em;
+  background: rgba(40, 42, 54, 0.8);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ---------- Pill context buttons ---------- */
+
+.px-pill-group { display: inline-flex; border-radius: var(--px-radius-pill); overflow: hidden; }
+
+.px-pill {
+  background: var(--px-pill-rest);
+  color: var(--px-text);
+  border: none;
+  padding: 5px 15px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--px-fs-micro);
+  transition: background var(--px-t-hover);
+}
+.px-pill:hover { background: var(--px-pill-hover); }
+.px-pill:active { background: var(--px-pill-active); }
+.px-pill[aria-pressed="true"],
+.px-pill.px-selected { background: var(--px-pill-selected); }
+.px-pill:disabled { background: var(--px-pill-disabled); opacity: 0.65; cursor: default; }
+
+/* ---------- Primary input with the exclusive gradient border ---------- */
+
+.px-input-shell {
+  border-radius: var(--px-input-radius);
+  background:
+    linear-gradient(var(--px-surface), var(--px-surface)) padding-box,
+    var(--px-input-gradient) border-box;
+  border: var(--px-input-border-w) solid transparent;
+}
+
+.px-input-shell textarea,
+.px-input-shell input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--px-text);
+  padding: var(--px-s3) var(--px-s4);
+  font: inherit;
+  resize: none;
+  box-sizing: border-box;
+}
+.px-input-shell ::placeholder { color: var(--px-text-dim); opacity: 1; }
+
+.px-input-shell--quiet {
+  background:
+    linear-gradient(var(--px-surface), var(--px-surface)) padding-box,
+    linear-gradient(var(--px-border-strong), var(--px-border-strong)) border-box;
+}
+
+/* ---------- History sidebar ---------- */
+
+.px-sidebar {
+  background: var(--px-sidebar);
+  border-right: 1px solid var(--px-border);
+  color: var(--px-text-muted);
+  transition: width var(--px-t-layout);
+  overflow: hidden;
+  padding: var(--px-s3) var(--px-s2);
+}
+.px-sidebar--collapsed { width: 0; padding: 0; margin: 0; border: none; }
+
+.px-sidebar-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--px-text-dim);
+  font-family: inherit;
+  font-size: var(--px-fs-micro);
+  padding: var(--px-s2) var(--px-s3);
+  border-radius: var(--px-radius);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--px-t-hover), color var(--px-t-hover);
+}
+.px-sidebar-item:hover { background: var(--px-selected); color: #fff; }
+.px-sidebar-item.px-selected { background: var(--px-selected); color: #fff; }
+
+/* ---------- Buttons + diff proposal actions ---------- */
+
+.px-diff-actions { display: flex; gap: var(--px-s2); margin-top: var(--px-s3); }
+
+.px-btn {
+  border: 1px solid var(--px-border);
+  padding: 5px 12px;
+  border-radius: var(--px-radius);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--px-fs-micro);
+  transition: background var(--px-t-hover);
+  background: var(--px-pill-selected);
+  color: var(--px-text);
+}
+.px-btn:hover { background: var(--px-pill-hover); }
+.px-btn:active { background: var(--px-pill-active); }
+
+.px-btn--accept { background: var(--px-add); border-color: transparent; color: #fff; }
+.px-btn--accept:hover { background: var(--px-add-hover); }
+.px-btn--accept:active { background: var(--px-add-active); }
+
+.px-btn--primary { background: var(--px-accent); border-color: transparent; color: #fff; }
+
+/* ---------- Keycap hint (shortcut education under the composer) ---------- */
+
+.px-kbd {
+  font-family: var(--px-font-mono);
+  font-size: 0.75rem;
+  background: var(--px-surface);
+  border: 1px solid var(--px-border);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--px-text-muted);
+}

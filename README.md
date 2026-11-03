@@ -14,6 +14,14 @@ machine reaches every agent on every machine after a sync.
 | `koth` | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
 | `no-mud` | UI quality bar and required proof. | Ready |
 | `relay` | Artifact-relay orchestrator: drives a feature to verified completion through a designer/verifier handoff ledger that `relay/scripts/relay.py` enforces. | Ready |
+| `phind-ui` | Dark Roast stack scaffolding for AI-assistant and operational web UI (vendor tarballs, adoption scripts). Pairs with `no-mud`. | Ready |
+| `phind-ux` | Design system and interaction grammar salvaged from the Phind VS Code extension. | Ready |
+| `residual-investigator` | Manual investigation doctrine and evidence compiler for omission and lifecycle bugs. | Ready |
+| `audit-file-local` / `audit-file-connections` / `audit-file-resolve-unverified` | Three-step single-file audit: isolate, correlate with real app connections, resolve unverified questions into patch decisions. | Ready |
+| `lessons` | Distilled catalog of hard-won lessons from past sessions; war stories in `~/.claude/lessons-archive.md`. | Ready |
+| `wiki` | LLM Wiki: persistent markdown knowledge base that compounds across sessions. | Ready |
+| `extract` | Surgical decomposition of a monolith source file into dependency-ordered, behavior-preserving files. | Ready |
+| `plan-handoff` / `plan-build` | End a planning session with a zero-context `PLAN-<slug>.md`; start a build session from it. | Ready |
 | `afterburn` | Right after a task is "done", in the same session: check the done-claim against the session transcript and git, run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
 | `cold-read` | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
 

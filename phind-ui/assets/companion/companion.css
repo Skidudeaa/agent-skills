@@ -1,0 +1,97 @@
+/* Product layer for the companion composition. Reads --oi-* roles and public
+   hooks only; never a --dr-* palette token. starter.css (from `init`) still
+   supplies the shell, turn, status, and composer classes. */
+@layer product {
+  .app-rail {
+    --oi-rail-size: 20rem;
+    --oi-rail-content-min: 30rem;
+    align-items: start;
+  }
+
+  .app-context {
+    display: grid;
+    gap: calc(var(--oi-geometry-space) * 3);
+    align-content: start;
+  }
+
+  .app-empty,
+  .app-turn-meta,
+  .app-hunk-file {
+    margin: 0;
+    color: var(--oi-text-muted);
+    font-size: var(--oi-typography-size-label);
+    line-height: var(--oi-typography-line-reading);
+  }
+
+  .app-hunk-file {
+    font-family: var(--oi-typography-mono);
+  }
+
+  .app-proposal-title {
+    margin: 0;
+    color: var(--oi-text-primary);
+    font-size: var(--oi-typography-size-body);
+  }
+
+  .app-hunk {
+    display: grid;
+    gap: var(--oi-geometry-space);
+    padding-block-start: var(--oi-geometry-space);
+    border-block-start: 1px solid var(--oi-border-subtle);
+  }
+
+  .app-diff {
+    margin: 0;
+    padding: var(--oi-geometry-space);
+    overflow-x: auto;
+    background: var(--oi-surface-inset);
+    border-radius: var(--oi-geometry-radius-control);
+    font-family: var(--oi-typography-mono);
+    font-size: var(--oi-typography-size-label);
+    line-height: var(--oi-typography-line-reading);
+  }
+
+  /* The -/+ prefix is the non-color channel; hue only reinforces it. */
+  .app-diff-removed { color: var(--oi-status-negative); }
+  .app-diff-added { color: var(--oi-status-positive); }
+
+  .app-link-button {
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--oi-text-link);
+    font: inherit;
+    font-size: var(--oi-typography-size-label);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  /* Without a minmax(0) track, code blocks and diffs widen the turn column to
+     their min-content and the cards clip at phone width. */
+  .starter-turns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .starter-turns > * {
+    min-inline-size: 0;
+  }
+
+}
+
+/* Overrides of @dark-roast/companion-ui must be UNLAYERED: its stylesheet is
+   unlayered, and unlayered rules beat every @layer regardless of specificity,
+   so the same rules inside `@layer product` silently lose. */
+.app-context > .drc-context {
+  margin: 0;
+}
+
+/* ComposerFrame lights its whole border on :focus-within, which is the focus
+   indicator for the input; a second ring inside it is noise. Buttons keep theirs. */
+.dr-companion.drc-composer .starter-composer-input {
+  background: var(--oi-surface-inset);
+}
+
+.dr-companion.drc-composer .starter-composer-input:focus-visible {
+  outline: none;
+}
