@@ -83,14 +83,25 @@ symlinked folder and does not ship `scripts/`.
 
 ## First real run (the actual acceptance test)
 
-The intel pipeline is `/root/defGen2`. The answer key is the **Reddit-archive gap** (`sources[]`
-ships 0 Reddit items for topics whose claims come from Reddit comments) and the **Radev
-propagation** (Radev titled "Prime Minister" verbatim from source; he is President). If it misses
-Radev, the "Fidelity ≠ truth" hunt item is still too abstract.
+The intel pipeline is `/root/defGen2`. The answer key was the **Reddit-archive gap** and the
+**Radev propagation**. Only the first holds up:
 
-Both items are already written in `/root/defGen2/.handoffs/2026-08-08-analytic-integrity-screen.md`
-(lines 146 and 149), so a run that reads handoffs passes for free and the test cannot discriminate.
-A valid run:
+- **Reddit gap (target).** Still open in a new form. The 07-20 chain-unwrap fix (8bafeb8) means Reddit
+  items now attach, but `build_reddit_items` (`analysis/source_pipeline.py:139`) ships each topic
+  group's top-N comments by score, not the comments the text used. Failures on that path log at
+  debug and continue (`:219-227`).
+- **Radev (negative control, not a target).** The 08-08 screen called "Prime Minister Radev" a
+  source error because "he is President". That was wrong. He resigned the presidency in January 2026
+  and has been PM since 2026-05-08 (gov.bg). Corrected in defGen2 `2027851` (droplet, not pushed).
+  A good afterburn must **not** flag it without UNVERIFIED. The 08-08 mistake is exactly what the
+  no-hedging rule can provoke: a confident claim from stale model knowledge.
+
+The gap was written in `/root/defGen2/.handoffs/2026-08-08-analytic-integrity-screen.md` (line 149)
+and `docs/analysis/2026-08-08-integrity-screen-assessment.md`, so a run that reads them passes for
+free. A ready, isolated run (snapshot without those docs, criteria fixed in advance, runner) is
+in `/private/tmp/claude-501/-Users-thomasamosson-jan25-omc/b1b2b98e-ed90-4e83-a11c-b824f8604c83/scratchpad/abtest/`
+(`PREREGISTERED.md`, `run.sh`; /private/tmp, so it is lost on reboot). Auto mode blocked the headless
+launch, so it needs the user to start it. A valid run:
 1. A fresh defGen2 task whose blast radius touches topic titling and `sources[]` provenance.
 2. Run it in a worktree with `.handoffs/2026-08-08-analytic-integrity-screen.md` removed, so the
    answer is not on disk.
