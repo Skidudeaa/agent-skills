@@ -16,7 +16,8 @@ check /r/.handoffs/t/census-findings.md quiet
 check /r/handoffs-tooling/x.md quiet
 # jq missing: run with a PATH that has sh, basename and tr but no jq.
 nojq=$(mktemp -d); for t in sh basename tr cat; do ln -s "$(command -v $t)" "$nojq/$t"; done
-if echo '{}' | PATH="$nojq" "$h" 2>/dev/null; then echo "FAIL: exit 0 without jq"; fail=1; fi
+if echo '{"tool_input":{"file_path":"/r/HANDOFF.md"}}' | PATH="$nojq" "$h" 2>/dev/null; then echo "FAIL: handoff edit exits 0 without jq"; fail=1; fi
+if ! echo '{"tool_input":{"file_path":"/r/x.css"}}' | PATH="$nojq" "$h" 2>/dev/null; then echo "FAIL: non-handoff edit errors without jq"; fail=1; fi
 rm -rf "$nojq"
-[ $fail = 0 ] && echo "hook self-test: 7/7 ok"
+[ $fail = 0 ] && echo "hook self-test: 8/8 ok"
 exit $fail

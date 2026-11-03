@@ -13,7 +13,11 @@ machine reaches every agent on every machine after a sync.
 | `ambition` | Raises the bar on a task: prior art first, research the unknowns, then design ambitiously. | Ready |
 | `koth` | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
 | `no-mud` | UI quality bar and required proof. | Ready |
+<<<<<<< HEAD
 | `afterburn` | Right after a task is "done", in the same session: check the done-claim against the session transcript and git, run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
+=======
+| `cold-read` | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
+>>>>>>> 133e890 (cold-read: handoff, fixes from its own cold read)
 
 ---
 
@@ -135,6 +139,7 @@ If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
 | Claude Code skill links | `~/.claude/skills/<skill>` → this repo |
 | agy skill links | `~/.gemini/config/skills/<skill>` → this repo |
 | Codex skill links | `~/.codex/skills/<skill>` → this repo |
+| Claude Code agents a skill ships | `~/.claude/agents/<name>.md` → `<skill>/<name>.md` in this repo (e.g. `cold-read/cold-reader.md`) |
 
 Edit the files in this repo, never through the links' targets somewhere else. The links mean there is only one copy.
 
