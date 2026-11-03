@@ -4,7 +4,7 @@ description: Hostile post-completion sweep run in the same session that did the 
 argument-hint: "[scope override — empty = everything the task touched plus one hop]"
 metadata:
   author: "Amo"
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # AFTERBURN
@@ -45,7 +45,7 @@ It prints, from the transcript and git: the done-claim docket, every tool error,
 - **Foreign dirty files are not yours.** Never stage, stash, reformat or fix them.
 - **Cold invocation:** if this conversation did not do the task (fresh session, or the work was compacted away), say so first. Point `--transcript` at the session that did it if it can be found (`~/.claude/projects/<mangled-cwd>/*.jsonl`), and tag every Phase 1 bullet `RECONSTRUCTED`.
 
-Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects) are listed only as shell writes, not as edited files. Symbol callers are found by `git grep -w`, so dynamic dispatch and string references are missed. Edits on other machines (the droplet) are invisible.
+Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects) are listed only as shell writes, not as edited files. Symbol callers are found by `git grep -w` on the exact name: `getattr(x, "name")` and `{"name": …}` are found, names built at runtime (`"total_" + kind`, routes spelled differently) are not. Shell-write detection is a regex over the command: a write hidden in a sourced script or a called program is not listed. Edits on other machines (the droplet) are invisible.
 
 ## Phase 0 — Prosecute the done-claim
 

@@ -121,6 +121,47 @@ class BriefTests(Base):
         self.assertEqual(d["edits_after_last_test"], ["/x/calc.py"])
         self.assertEqual(d["test_runs"][-1]["outcome"], "IN-FLIGHT")
 
+    def test_in_flight_only_test_counts_as_no_test(self) -> None:
+        # `pytest ...; afterburn.py brief` in one Bash call: the test has no result yet and verifies nothing.
+        t = self.transcript([
+            rec("user", "go"),
+            rec("assistant", [{"type": "tool_use", "id": "a", "name": "Edit", "input": {"file_path": "/x/calc.py"}}]),
+            rec("user", [{"type": "tool_result", "tool_use_id": "a", "content": "ok"}]),
+            rec("assistant", [{"type": "tool_use", "id": "b", "name": "Bash",
+                               "input": {"command": "pytest -q; python3 afterburn.py brief"}}]),
+        ])
+        d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
+        self.assertEqual(d["edits_after_last_test"], ["/x/calc.py"])
+        self.assertTrue(d["no_test_ran"])
+        self.assertTrue(d["test_runs"][0]["outcome"].startswith("IN-FLIGHT"))
+
+    def test_shell_write_detection(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        from afterburn import is_shell_write
+        writes = ["rm -f x", "cd a && cp x y", "sudo mv a b", "sed -i 's/a/b/' f", "sed -E -i s/a/b/ f",
+                  "echo hi > out.txt", "echo hi > \"out file.txt\"", "cat a >> log", "ls | tee out",
+                  "find . -name '*.pyc' -exec rm {} +", "git ls-files | xargs rm",
+                  "git -C r status; git commit -m x", "x=$(cp a b)", "PATH=/v/bin:$PATH git commit -F m",
+                  "python3 - <<'EOF'\np='a.py'; s=open(p).read()\nopen(p, 'w').write(s)\nEOF",
+                  "python3 - <<'PY'\nfrom pathlib import Path\nPath('a').write_text('x')\nPY",
+                  "git rm -q old.py", "for f in a b; do cp $f /d; done", "cat > $TMPDIR/msg.txt <<'EOF'\nx\nEOF",
+                  "python3 -c \"open('a', 'w').write('x')\"", "node -e 'require(\"fs\").writeFileSync(\"a\", \"\")'"]
+        reads = ["grep -n rm script.sh", "git log --oneline | grep cp", "rg 'mv|cp' src", "ls 2>&1 | head",
+                 "pytest -q > /dev/null", "cat README.md", "git diff --stat", "echo $TMPDIR",
+                 "grep -E 'a; rm b' f", "echo \"x > y\"",
+                 "python3 - <<'EOF'\nprint(open('a.py').read())\nEOF", "sqlite3 db \"select 1 where n > 0\""]
+        self.assertEqual([w for w in writes if not is_shell_write(w)], [])
+        self.assertEqual([r for r in reads if is_shell_write(r)], [])
+
+    def test_docket_strips_bold_markers(self) -> None:
+        t = self.transcript([
+            rec("user", "go"),
+            rec("assistant", [{"type": "text", "text": "**Safe revert check.** It is verified. **Tests pass**."}]),
+            rec("user", "/afterburn"),
+        ])
+        d = json.loads(run("brief", "--json", "--transcript", str(t), "--repo", str(self.dir)).stdout)
+        self.assertEqual(d["done_claim_docket"], ["It is verified.", "Tests pass."])
+
     def test_skill_anchor_uses_same_turn_prose(self) -> None:
         t = self.transcript([
             rec("user", "do the thing"),
@@ -163,6 +204,33 @@ class BriefTests(Base):
                              capture_output=True, text=True, env=env, timeout=30)
         self.assertTrue(json.loads(out.stdout)["transcript"].endswith("other.jsonl"))
         self.assertIn("warning: no transcript", out.stderr)
+
+    def test_default_transcript_found_from_launch_dir_ancestor(self) -> None:
+        # Launched in `work`, brief run against `work/repo`: the project dir is keyed by `work`.
+        home, work = self.dir / "home", self.dir / "work"
+        (work / "repo").mkdir(parents=True)
+        proj = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work.resolve()))
+        proj.mkdir(parents=True)
+        mine = proj / "s.jsonl"
+        mine.write_text(rec("assistant", [{"type": "tool_use", "id": "x", "name": "Bash",
+                                           "input": {"command": "python3 afterburn.py brief"}}]) + "\n")
+        os.utime(mine, (1000, 1000))  # old, so only the ancestor search can find it
+
+        def brief_transcript(repo: Path) -> str:
+            out = subprocess.run([sys.executable, str(SCRIPT), "brief", "--json", "--repo", str(repo)],
+                                 capture_output=True, text=True, env={**os.environ, "HOME": str(home)}, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)["transcript"]
+
+        self.assertEqual(brief_transcript(work / "repo"), str(mine))
+        # Launched in an unrelated dir: only the recent-write scan can find it.
+        elsewhere = self.dir / "elsewhere"
+        elsewhere.mkdir()
+        moved = home / ".claude" / "projects" / "-unrelated" / "s.jsonl"
+        moved.parent.mkdir()
+        mine.rename(moved)
+        os.utime(moved)
+        self.assertEqual(brief_transcript(elsewhere), str(moved))
 
 
 class RevertCheckTests(Base):

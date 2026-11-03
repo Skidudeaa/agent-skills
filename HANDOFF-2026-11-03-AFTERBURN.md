@@ -19,7 +19,7 @@ Python 3.10+):
 | `revert-check --base <sha> --test "<cmd>" [--link .venv] [paths]` | Throwaway detached worktree. Arm A runs tests with the exact working-tree change, arm B with those paths restored to base. Purges `__pycache__` between arms. Always removes the worktree | 0 COVERS, 3 DOES_NOT_COVER, 4 INCONCLUSIVE, 2 usage |
 | `lint <record> [--repo]` | Checks the last `### AFTERBURN` entry: sections present, `file:line` exists and is in range, verdicts have reasons, HIGH items have 5 fields, sha is a real commit, banned words and unquoted hedges. Prints the scoreboard it computed | 0 pass, 1 violations |
 
-Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (13, all pass).
+Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (17, all pass).
 
 2.2.0 (2026-11-03, on top of the parallel 2.1.0 merge efbba0d) takes the three rules from the claude.ai-edited
 text (`~/Downloads/afterburn.tgz`, v1 plus these three, no scripts) and has the linter check each one:
@@ -54,15 +54,23 @@ symlinked folder and does not ship `scripts/`.
    call is `afterburn.py brief`, polling up to 3 s because Claude Code appends the in-flight call 0-50 ms
    after the command starts (measured). No match → newest file plus a stderr warning. Test
    `test_default_transcript_is_the_session_running_brief` fails against the old code.
+   2.3.0: the project dir is keyed by the launch dir, often an ancestor of the repo (launched in `~`,
+   working in `~/repo`), so cwd and every parent are searched, plus any session file written in the last
+   2 minutes. Before this, `brief --repo /root/agent-skills` from a session launched in `/root` died with
+   "no transcript". Test `test_default_transcript_found_from_launch_dir_ancestor`.
 2. **FIXED 2026-11-03** (was MED, `last_test`): a test call with no result yet is reported as
    `IN-FLIGHT` and excluded from `last_test`, so a test started in brief's own Bash call no longer
    hides earlier edits. Test `test_in_flight_test_does_not_hide_earlier_edits` fails against the old code.
-3. **[MED] `afterburn.py:419`**: callers come from `git grep -w` only, so Swift protocol
-   conformance, Python `getattr` and JS string routes are missed. Possible fix: a `--callers-cmd`
-   hook for Serena/LSP references.
-4. `afterburn.py:41`: `SHELL_WRITE_RE` flags `cp`/`rm` inside read-only pipelines.
-5. `afterburn.py:219`: the docket keeps markdown fragments (`Safe revert check.**`). Strip `**`
-   before splitting.
+3. **CLOSED, premise wrong**: `git grep -w` on the exact name already finds `getattr(calc, "total_cost")`
+   and dict-key strings (probed). What it misses is names built at runtime, which Serena/LSP also
+   misses, so a `--callers-cmd` hook would not close the gap. SKILL.md "Brief limits" now states the boundary.
+4. **FIXED 2026-11-03 (2.3.0)**: `is_shell_write` counts write verbs only at command position (after
+   `; & | ( $( do then else xargs -exec`, optional `sudo`/`env`/`VAR=`), blanks quoted text first,
+   ignores `> /dev/null`, and adds heredoc and `-c`/`-e` scripts that call `.write(`/`open(…'w')`/
+   `writeFileSync`. On 25,675 Bash commands from droplet transcripts it flags 8,497 (old regex 7,920);
+   the ~790 it stops flagging are greps, sqlite `>` comparisons and quoted text. Test `test_shell_write_detection`.
+5. **FIXED 2026-11-03 (2.3.0)**: `claim_docket` strips `**`/`__` before splitting. Test
+   `test_docket_strips_bold_markers`.
 6. **Droplet:** done 2026-11-03. Links point at `/root/agent-skills/afterburn` for claude, agents,
    codex and gemini. v2.1.0 merged in the uploaded prose package (`afterburn.tgz`): 0a three
    interpretations, HELD counter-case (linter-enforced), consistency check. The package's own
@@ -70,13 +78,24 @@ symlinked folder and does not ship `scripts/`.
 7. **Desktop-synced copy** `~/.claude/skills/synced/*/afterburn` on the droplet now holds the
    uploaded prose-only text (no scripts). `anthropic-skills:afterburn` in Claude Code is that
    text until the claude.ai skill is re-uploaded from this repo.
-8. `~/jan25/omc/afterburnSKILL.md` is the original v1 draft, untracked. Delete when convenient.
+8. `~/jan25/omc/afterburnSKILL.md` (Mac only, not on the droplet) is the original v1 draft,
+   untracked. Delete when convenient.
 
 ## First real run (the actual acceptance test)
 
-Run `/afterburn` in the intel-pipeline session right after a "done". The answer key: it must
-surface the **Reddit-archive gap** and the **Radev propagation** on its own. If it misses Radev,
-the "Fidelity ≠ truth" hunt item is still too abstract. Fix open item 1 first.
+The intel pipeline is `/root/defGen2`. The answer key is the **Reddit-archive gap** (`sources[]`
+ships 0 Reddit items for topics whose claims come from Reddit comments) and the **Radev
+propagation** (Radev titled "Prime Minister" verbatim from source; he is President). If it misses
+Radev, the "Fidelity ≠ truth" hunt item is still too abstract.
+
+Both items are already written in `/root/defGen2/.handoffs/2026-08-08-analytic-integrity-screen.md`
+(lines 146 and 149), so a run that reads handoffs passes for free and the test cannot discriminate.
+A valid run:
+1. A fresh defGen2 task whose blast radius touches topic titling and `sources[]` provenance.
+2. Run it in a worktree with `.handoffs/2026-08-08-analytic-integrity-screen.md` removed, so the
+   answer is not on disk.
+3. Grade on the record: each item counts only if its evidence cites code or data `file:line`, not
+   the handoff.
 
 ## Where the earlier commits are
 

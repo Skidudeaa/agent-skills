@@ -38,9 +38,22 @@ TEST_RE = re.compile(
     r"npm (run )?test|pnpm (run )?test|yarn test|vitest|jest|go test|cargo test|make (test|check)|"
     r"tox\b|nox\b|playwright test|bun test)"
 )
+# Write verbs count only at command position, so `grep -n rm x` or `git log | grep cp` is not a write.
 SHELL_WRITE_RE = re.compile(
-    r"(\bsed -i|\bperl -pi|\btee\b|(?<![0-9&])>>?\s*[~./\w]|\bmv\b|\brm\b|\bcp\b|\bgit (commit|push|reset|checkout|restore|apply|stash|rebase|merge)\b|\bscp\b|\brsync\b|\bsystemctl\b)"
+    r"((?:^|[;&|(\n]|\$\(|\b(?:do|then|else)\s|\bxargs(?:\s+-\S+)*|-exec)\s*(?:sudo\s+|env\s+)?(?:\w+=\S*\s+)*"
+    r"(?:sed\s+(?:-\S+\s+)*-i|perl\s+-pi|tee|mv|rm|cp|install|truncate|scp|rsync|systemctl|"
+    r"git\s+(?:commit|push|reset|checkout|restore|apply|stash|rebase|merge|rm|mv))\b"
+    r"|(?<![0-9&])>>?\s*(?!/dev/null\b)[~./\w\"'$])"
 )
+
+
+HEREDOC_WRITE_RE = re.compile(r"(?:<<-?\s*['\"]?\w+|\s-[ce]\s)[\s\S]*(\.write(?:_text|_bytes)?\(|open\([^)\n]*['\"][wax]b?\+?['\"]|writeFileSync)")
+
+
+def is_shell_write(cmd: str) -> bool:
+    """True if a Bash command writes files: a write verb at command position or a redirect (quoted
+    text blanked first, so `rg 'mv|cp'` is a read), or a heredoc script that writes (`python3 - <<EOF`)."""
+    return bool(SHELL_WRITE_RE.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)) or HEREDOC_WRITE_RE.search(cmd))
 # Exit status lies when the test command is piped (`pytest | tail` exits 0), so outcome is read
 # from the output too.
 TEST_FAIL_RE = re.compile(
@@ -145,20 +158,28 @@ def default_transcript(cwd: Path, wait_s: float = 3.0) -> Path:
     identifies its own session, but Claude Code appends it 0-50 ms after the command starts, so
     poll for up to `wait_s`. With no match (brief run outside Claude Code), fall back to the
     newest file and say so on stderr.
+
+    The project dir is keyed by the directory Claude Code was launched in, which is often an
+    ancestor of the repo (launched in ~, working in ~/repo), so cwd and every parent are searched,
+    plus any session file in any project written in the last 2 minutes.
     """
-    proj = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+    root = Path.home() / ".claude" / "projects"
+    dirs = [root / re.sub(r"[^A-Za-z0-9]", "-", str(d)) for d in (cwd, *cwd.parents)]
+    proj = next((d for d in dirs if any(d.glob("*.jsonl"))), dirs[0])
     deadline = time.monotonic() + wait_s
     while True:
         files = sorted(proj.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if not files:
-            die(f"no transcript under {proj}; pass --transcript")
-        for f in files:
+        now = time.time()
+        recent = [f for f in root.glob("*/*.jsonl") if now - f.stat().st_mtime < 120]
+        for f in dict.fromkeys([*sorted(recent, key=lambda p: p.stat().st_mtime, reverse=True), *files]):
             cmd = _last_bash_command(f)
             if cmd and BRIEF_CALL_RE.search(cmd):
                 return f
         if time.monotonic() >= deadline:
             break
         time.sleep(0.1)
+    if not files:
+        die(f"no transcript under {dirs[0]} or any parent's project dir; pass --transcript")
     print(f"warning: no transcript in {proj} has `afterburn brief` as its last Bash call; "
           f"using newest {files[0].name} — pass --transcript if that is the wrong session", file=sys.stderr)
     return files[0]
@@ -245,7 +266,8 @@ def done_claim(t: Transcript) -> str:
 
 
 def claim_docket(claim: str) -> list[str]:
-    parts = re.split(r"(?<=[.!?])\s+|\n+", claim)
+    # Bold markers glue to sentence ends (`check.** It`) and block the split.
+    parts = re.split(r"(?<=[.!?])\s+|\n+", claim.replace("**", "").replace("__", ""))
     out = [p.strip(" -*") for p in parts if CLAIM_RE.search(p) and len(p.strip()) > 3]
     return out[:30]
 
@@ -323,7 +345,7 @@ def brief(args: argparse.Namespace) -> int:
     out["test_runs"] = [{"seq": c.seq, "outcome": outcome(c), "command": str(c.input["command"])[:240]} for c in tests]
     tests = [c for c in tests if outcome(c) not in ("DENIED", "IN-FLIGHT")]
     edits = edited_files(t)
-    shell_writes = [c for c in t.calls if c.name == "Bash" and SHELL_WRITE_RE.search(str(c.input.get("command", "")))]
+    shell_writes = [c for c in t.calls if c.name == "Bash" and is_shell_write(str(c.input.get("command", "")))]
     last_test = tests[-1].seq if tests else -1
     out["edits_after_last_test"] = sorted({p for s, p in edits if s > last_test})
     out["shell_writes_after_last_test"] = [str(c.input["command"])[:240] for c in shell_writes if c.seq > last_test]
@@ -335,7 +357,6 @@ def brief(args: argparse.Namespace) -> int:
     out["repo"] = str(root) if root else None
     if root:
         out.update(scope(root, t, args.base, out["files_edited"]))
-        tests = [c for c in tests if c.result_ts]  # the in-flight call has no result yet
         if tests:
             # Catches shell/heredoc edits the tool-call log cannot attribute.
             cutoff = datetime.fromisoformat(tests[-1].result_ts.replace("Z", "+00:00")).timestamp()
