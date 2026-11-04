@@ -155,3 +155,4 @@ Top-tier rules are inlined in `~/.claude/CLAUDE.md`; this is the complete catalo
 - Playwright `inner_text()` returns CSS-transformed text (`text-transform: uppercase` turns "unit unclear" into "UNIT UNCLEAR"); assert source strings with `text_content().strip()`.
 - When two owner rules collide (e.g. never `#000000` vs >= 10 dE between surfaces), show the measured options and let the owner pick; never silently break one.
 - Test a finished handoff with `/cold-read` before calling it done; checking its numbers is not enough, the gaps are in procedures and in state that moves within minutes (somaNotes 2026-11-03).
+- Before "fixing" a value that contradicts a rule (a port, a path, a flag), grep every consumer for the established convention first: in somaNotes, tests default to 8080 because they run against production on purpose, and only the start-a-server-on-8080 hints were wrong.
