@@ -5,7 +5,7 @@ Subcommands:
   brief         Mine the session transcript + git into the raw evidence Phase 0/1/2 start from:
                 done-claim docket, tool errors, retries, test timeline, edits after the last test,
                 paths cited in prose but never opened, change set, foreign dirty files, callers of
-                changed symbols.
+                changed symbols, untouched definitions beside each hunk.
   revert-check  Two-armed coverage check in a throwaway worktree: run the tests with the change,
                 then with the changed paths restored to <base>. Never touches the user's tree.
   lint          Validate the last AFTERBURN entry of a record file and compute the scoreboard
@@ -412,13 +412,18 @@ def scope(root: Path, t: Transcript, base_arg: str | None, edited: list[str]) ->
             symbols[name] = None
 
     cur_file: list[str] = []
+    cur_rel = ""
+    hunks: dict[str, list[tuple[int, int]]] = {}
     for line in diff.splitlines():
         if line.startswith("+++ "):
-            post = root / line[6:] if line.startswith("+++ b/") else None
+            cur_rel = line[6:] if line.startswith("+++ b/") else ""
+            post = root / cur_rel if cur_rel else None
             cur_file = post.read_text(errors="replace").splitlines() if post and post.is_file() else []
             continue
-        hunk = re.match(r"^@@ -\S+ \+(\d+)", line)
+        hunk = re.match(r"^@@ -\S+ \+(\d+)(?:,(\d+))?", line)
         if hunk and cur_file:
+            start, n = int(hunk.group(1)), int(hunk.group(2) or 1)
+            hunks.setdefault(cur_rel, []).append((start, start + max(n, 1) - 1))
             # Body edits never show the def line; walk back to the enclosing definition(s).
             indent = 10**6
             for src in reversed(cur_file[: int(hunk.group(1))]):
@@ -442,6 +447,7 @@ def scope(root: Path, t: Transcript, base_arg: str | None, edited: list[str]) ->
             callers[sym] = hits[:6] + ([f"... +{len(hits) - 6} more"] if len(hits) > 6 else [])
     res["changed_symbols"] = list(symbols)
     res["callers_outside_change_set"] = callers
+    res["neighbours"] = neighbours(root, hunks)
 
     instr = {str(p.relative_to(root)) for p in root.glob("*.md") if p.name in ("CLAUDE.md", "AGENTS.md")}
     for c in changed:
@@ -455,6 +461,32 @@ def scope(root: Path, t: Transcript, base_arg: str | None, edited: list[str]) ->
     handoffs_touched = sorted(e for e in edited_rel | set(untracked) if re.search(r"(HANDOFF|AFTERBURN)[^/]*\.md$", e))
     res["record_destination"] = handoffs_touched[0] if handoffs_touched else "AFTERBURN.md (unless the repo CLAUDE.md names a handoff file)"
     return res
+
+
+TEST_PATH_RE = re.compile(r"(^|/)(tests?/|test_)|_test\.|\.test\.|\.spec\.")
+
+
+def neighbours(root: Path, hunks: dict[str, list[tuple[int, int]]]) -> list[str]:
+    """Return the nearest untouched definition before and after each hunk, as
+    "path:line  signature — first docstring/comment line". Callers cover who uses the change;
+    this covers the existing design the change sits beside (acceptance run 2026-11-03 added a
+    function directly above the truncating one and never read it). Test files are skipped."""
+    out: dict[str, None] = {}
+    for rel, spans in hunks.items():
+        if TEST_PATH_RE.search(rel):
+            continue
+        lines = (root / rel).read_text(errors="replace").splitlines()
+        starts = [i + 1 for i, src in enumerate(lines) if SYMBOL_RE.match("+" + src)]
+        defs = [(s, (starts[k + 1] - 1) if k + 1 < len(starts) else len(lines)) for k, s in enumerate(starts)]
+        untouched = [d for d in defs if not any(a <= d[1] and b >= d[0] for a, b in spans)]
+        for a, b in spans:
+            before = [d for d in untouched if d[1] < a][-1:]
+            after = [d for d in untouched if d[0] > b][:1]
+            for s, _ in before + after:
+                note = next((x.strip() for x in lines[s:s + 3] if x.strip()), "")
+                doc = f" — {note[:100]}" if note.startswith(('"""', "'''", "#", "//", "/*", "*")) else ""
+                out[f"{rel}:{s}  {lines[s - 1].strip()[:100]}{doc}"] = None
+    return list(out)[:20]
 
 
 def print_brief(o: dict[str, Any]) -> None:
@@ -491,6 +523,7 @@ def print_brief(o: dict[str, Any]) -> None:
         sec("Edited outside this repo (verify separately)", o["edited_outside_repo"])
         sec("FOREIGN dirty files — not edited this session; never stage", o["foreign_dirty"])
         sec("Callers of changed symbols outside the change set (blast radius)", o["callers_outside_change_set"])
+        sec("Untouched neighbours of each hunk (existing design the change sits beside; read each)", o["neighbours"])
         sec("Instruction files governing the change", o["instruction_files"])
         if "modified_after_last_test_mtime" in o:
             sec("Repo files modified after the last test (by mtime; includes shell edits)", o["modified_after_last_test_mtime"])

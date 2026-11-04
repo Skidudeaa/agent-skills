@@ -93,6 +93,34 @@ class BriefTests(Base):
         self.assertIn("total_cost", d["callers_outside_change_set"])
         self.assertTrue(any(h.startswith("use.py:") for h in d["callers_outside_change_set"]["total_cost"]))
 
+    def test_neighbours_are_untouched_defs_beside_each_hunk(self) -> None:
+        repo = Repo(self.dir / "repo")
+        body = 'def alpha():\n    return 1\n\n\ndef build_items(n):\n    """Top-n by score."""\n    return n\n\n\ndef gamma():\n    return 3\n'
+        repo.write("mod.py", body)
+        repo.write("tests/test_mod.py", "def test_a():\n    pass\n\n\ndef test_b():\n    pass\n")
+        repo.commit("init")
+        t = self.transcript([rec("user", "go")])
+
+        def nb() -> list[str]:
+            out = run("brief", "--json", "--transcript", str(t), "--repo", str(repo.root), "--base", "HEAD")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)["neighbours"]
+
+        # New function inserted directly above build_items: the untouched function below it is listed.
+        repo.write("mod.py", body.replace("def build_items", "def mix(xs):\n    return {}\n\n\ndef build_items"))
+        repo.write("tests/test_mod.py", "def test_a():\n    pass\n\n\ndef test_b():\n    assert 1\n")
+        got = nb()
+        self.assertIn('mod.py:9  def build_items(n): — """Top-n by score."""', got)
+        self.assertTrue(any(g.startswith("mod.py:1  def alpha") for g in got))
+        self.assertFalse(any("mix" in g or "tests/" in g for g in got), got)
+        # Body edit inside build_items: its siblings are listed, the edited function is not.
+        repo.write("mod.py", body.replace("return n", "return n + 1"))
+        got = nb()
+        self.assertEqual([g.split("  ")[0] for g in got], ["mod.py:1", "mod.py:10"])
+        # Two edited functions are never listed as each other's neighbours.
+        repo.write("mod.py", body.replace("return n", "return n + 1").replace("return 1", "return 2"))
+        self.assertEqual([g.split("  ")[0] for g in nb()], ["mod.py:10"])
+
     def test_piped_test_failure_and_denial(self) -> None:
         t = self.transcript([
             rec("user", "go"),

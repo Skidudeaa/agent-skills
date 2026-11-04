@@ -4,7 +4,7 @@ description: Hostile post-completion sweep run in the same session that did the 
 argument-hint: "[scope override — empty = everything the task touched plus one hop]"
 metadata:
   author: "Amo"
-  version: "2.3.0"
+  version: "2.4.0"
 ---
 
 # AFTERBURN
@@ -38,7 +38,7 @@ Every finding either gets **fixed now** or gets **written down precisely enough 
 python3 ~/agent-skills/afterburn/scripts/afterburn.py brief   # add --base <sha> if the task began mid-session; --repo <path> if cwd differs
 ```
 
-It prints, from the transcript and git: the done-claim docket, every tool error, repeated commands, the test timeline, files edited after the last test run, paths cited in prose but never opened, change set vs base, files edited outside the repo, **foreign dirty files**, callers of changed symbols outside the change set, the governing `CLAUDE.md`/`AGENTS.md`, and the record destination.
+It prints, from the transcript and git: the done-claim docket, every tool error, repeated commands, the test timeline, files edited after the last test run, paths cited in prose but never opened, change set vs base, files edited outside the repo, **foreign dirty files**, callers of changed symbols outside the change set, the untouched definitions directly beside each hunk (**neighbours**), the governing `CLAUDE.md`/`AGENTS.md`, and the record destination.
 
 - Read the governing instruction files it lists. Their test command and branch rules bind this run.
 - Check the base it inferred (last commit before session start). Wrong base → rerun with `--base`.
@@ -83,7 +83,9 @@ Raw, before it decays, unfiltered. Start from the brief's tool errors and repeat
 
 ## Phase 2 — Hunt
 
-Open the files. Do not hunt from memory. Start with the brief's blast radius (changed set + callers outside it + edits after the last test), then:
+Open the files. Do not hunt from memory. Start with the brief's blast radius (changed set + callers outside it + neighbours + edits after the last test). Read every neighbour: your change sits on top of that existing design, and it is not audited just because you did not edit it. Then:
+
+- Numbers your own work printed. A value that equals a configured cap, default or limit (`max_per_topic=10` and every topic shows 10) is truncation until shown otherwise: trace the constant to what it drops.
 
 - Bugs noticed in passing and not fixed.
 - The same logic in two places, especially a fix applied to one copy only. The callers list is where you find the second copy.

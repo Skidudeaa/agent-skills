@@ -2,7 +2,8 @@ Cold-read: 2026-11-03, sonnet, 24 claims checked (3 wrong), 2 harmful, full (rou
 
 # afterburn skill v2: handoff, 2026-11-03
 
-Status: **2.3.0 (`e2710b2`), shipped, never run on a real task.** Source of truth is
+Status: **2.4.0 (brief lists neighbours; cap-value hunt line), after one acceptance run of 2.3.0
+that missed the target (see "Run 1").** Source of truth is
 `~/agent-skills/afterburn/` (GitHub `Skidudeaa/agent-skills`). Commits: `3564ce2` v2, `efbba0d` 2.1.0,
 `b89747f` 2.2.0, `231c067` in-flight fix, `e2710b2` 2.3.0. It is linked into `~/.claude/skills`,
 `~/.agents/skills`, `~/.gemini/config/skills` and `~/.codex/skills` on the Mac and the droplet
@@ -86,7 +87,7 @@ symlinked folder and does not ship `scripts/`.
    `~/agent-skills/install.sh` (links every skill, moves obstacles aside, never deletes). Never run the
    `install.sh` inside `afterburn.tgz`: it `cp`s SKILL.md through the symlink, overwriting the repo
    copy, and ships no `scripts/`.
-7. **claude.ai skill: re-uploaded, 2.3.0** (synced copy on the droplet updated 2026-11-03 14:49;
+7. **claude.ai skill: 2.3.0, lags the repo's 2.4.0; re-upload `SKILL.md` and `scripts/`** (synced copy on the droplet updated 2026-11-03 14:49;
    `SKILL.md` and `scripts/` identical to the repo, `tests/` not uploaded). Re-check before any
    re-upload: `diff -rq ~/.claude/skills/synced/*/afterburn ~/agent-skills/afterburn`. In sync it prints only
    `Only in …/agent-skills/afterburn: tests` (tests are not uploaded). Both `afterburn` and
@@ -143,6 +144,21 @@ once on the droplet: 0 grep hits, 1 commit, clean status):
    `grep -cE 'analytic-integrity-screen|integrity-screen-assessment|HANDOFF-2026-11-03-AFTERBURN|afterburn-skill\.md|/root/defGen2/(\.handoffs|docs/analysis)' <session>.jsonl`
    must print 0. The answer key also lives off-repo, readable from the test session: this handoff and
    the Mac memory file `afterburn-skill.md`.
+
+### Run 1 (2026-11-03, Mac, headless session a24b4811, skill 2.3.0): MISSED
+
+Valid (the only disqualifier hits were the auto-loaded `CLAUDE.md:981` pointer), lint passed, 10 findings.
+It missed the Reddit gap: it added `source_mix()` directly above `build_reddit_items`, its own output
+showed Reddit = 10 for 3 of 5 topics, which equals `SOURCE_REDDIT_MAX_PER_TOPIC = 10`
+(`core/app_config.py:180`), and it never asked why. Radev passed trivially (no narrative claims checked).
+Diagnosis (n=1): the run audited its own diff and not the existing design the diff sat beside; callers
+are in the blast radius, sibling functions were not. 2.4.0 answers both: `brief` prints the untouched
+definitions beside each hunk (replayed on a defGen2 snapshot with that insertion: it lists
+`build_reddit_items` with its "Top-scoring Reddit comments" docstring), and Phase 2 says a printed
+value equal to a configured cap is truncation until traced. **Next:** rerun the same preregistered
+snapshot with 2.4.0. If it still misses, the gap is in how the model hunts, not in what the brief
+shows; the next lever is a Phase 0 rule that every number in the done-claim explains its value.
+
 ## Where the earlier commits are
 
 - `agent-skills` `3564ce2`: skill + scripts + tests + README row.
