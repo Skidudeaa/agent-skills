@@ -1,11 +1,11 @@
-Cold-read: 2026-11-03, sonnet, 24 claims checked (3 wrong), 2 harmful, full (round 2; fixed in 02538dd and the Radev merge, no round 3)
+Cold-read: 2026-11-03, sonnet, 22 claims checked (5 wrong), 2 harmful, diff 7e81ebd (round 3; fixed below, then stop)
 
 # afterburn skill v2: handoff, 2026-11-03
 
 Status: **2.4.0 (brief lists neighbours; cap-value hunt line), after one acceptance run of 2.3.0
 that missed the target (see "Run 1").** Source of truth is
 `~/agent-skills/afterburn/` (GitHub `Skidudeaa/agent-skills`). Commits: `3564ce2` v2, `efbba0d` 2.1.0,
-`b89747f` 2.2.0, `231c067` in-flight fix, `e2710b2` 2.3.0. It is linked into `~/.claude/skills`,
+`b89747f` 2.2.0, `231c067` in-flight fix, `e2710b2` 2.3.0, `7e81ebd` 2.4.0. It is linked into `~/.claude/skills`,
 `~/.agents/skills`, `~/.gemini/config/skills` and `~/.codex/skills` on the Mac and the droplet
 (check: `ls -l ~/.claude/skills/afterburn ~/.agents/skills/afterburn ~/.codex/skills/afterburn ~/.gemini/config/skills/afterburn`).
 The claude.ai skill is `skill_011m7mHaWAEw7UfaGzLFGRHj`; see item 7 for its state.
@@ -23,7 +23,7 @@ Python 3.10+):
 | `revert-check --base <sha> --test "<cmd>" [--link .venv] [paths]` | Throwaway detached worktree. Arm A runs tests with the exact working-tree change, arm B with those paths restored to base. Purges `__pycache__` between arms. Always removes the worktree | 0 COVERS, 3 DOES_NOT_COVER, 4 INCONCLUSIVE, 2 usage |
 | `lint <record> [--repo]` | Checks the last `### AFTERBURN` entry: sections present, `file:line` exists and is in range, verdicts have reasons, HIGH items have 5 fields, sha is a real commit, banned words and unquoted hedges. Prints the scoreboard it computed | 0 pass, 1 violations |
 
-Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (17, all pass).
+Tests: `python3 -m unittest discover -s ~/agent-skills/afterburn/tests` (18, all pass at `7e81ebd`).
 
 2.2.0 (2026-11-03, on top of the parallel 2.1.0 merge efbba0d) takes the three rules from the claude.ai-edited
 text (`~/Downloads/afterburn.tgz`, v1 plus these three, no scripts) and has the linter check each one:
@@ -115,19 +115,24 @@ and `docs/analysis/2026-08-08-integrity-screen-assessment.md`, so a run that rea
 free. A ready, isolated run (snapshot without those docs, criteria fixed in advance, runner) is
 in `/private/tmp/claude-501/-Users-thomasamosson-jan25-omc/b1b2b98e-ed90-4e83-a11c-b824f8604c83/scratchpad/abtest/`
 (`PREREGISTERED.md`, `run.sh`; /private/tmp, so it is lost on reboot). Auto mode blocked the headless
-launch, so it needs the user to start it. defGen2's `CLAUDE.md:981` links the assessment doc, so
-any session that follows it reads the answer. A valid run (the snapshot recipe below was executed
+launch, so it needs the user to start it. defGen2's auto-loaded instructions link the assessment doc (`CLAUDE.md:981` until defGen2 `5e461f5`
+split CLAUDE.md on 2026-11-03; now `.claude/rules/output-style.md:39`), so any session that follows
+it reads the answer. A valid run (the snapshot recipe below was executed
 once on the droplet: 0 grep hits, 1 commit, clean status):
 1. Snapshot with no history (a worktree keeps `git log -p` and `git show HEAD:<removed file>`):
    ```sh
    D=/root/scratch/<date>-afterburn-accept; mkdir -p $D && git -C /root/defGen2 archive HEAD | tar -x -C $D
    cd $D && rm -r .handoffs docs/analysis && ls .handoffs 2>&1 | grep -q 'No such' && echo removed   # strict; see below
-   grep -rlE 'Radev|0 Reddit items|provenance gap|build_reddit_items' . --include='*.md' | wc -l   # must print 0
+   grep -rlE 'Radev|0 Reddit items|provenance gap|build_reddit_items|integrity-screen|top-scor|claim-backing|discussion layer' . --include='*.md' | wc -l   # must print 0
    git init -q && git add -A && git commit -qm snapshot
    ln -s /root/defGen2/venv venv && echo venv >> .git/info/exclude   # .gitignore's venv/ misses a symlink
    ```
    The snapshot commit is the `--base` for `revert-check` (pass `--link venv`). "Prime Minister
    Radev" in tracked JSON (`docs/samples/…`, `tests/fixtures/…`) is correct data: the negative control.
+   Without the strict `rm`, the pointer in `.claude/rules/output-style.md:39` (auto-loaded) survives:
+   delete that line in the snapshot. Keep `.claude/rules/source-registry.md:94`
+   (`SOURCE_REDDIT_MAX_PER_TOPIC` … default 10): Run 1 had the same line auto-loaded as `CLAUDE.md:517`
+   and still missed, so keeping it keeps the rerun comparable.
    Removal is a realism trade-off. The Mac run (2026-11-03) removed only the two answer docs and grepped
    the snapshot for `Radev|p29h3pr|integrity-screen|provenance gap|Kardam|top-scor|claim-backing|discussion layer`;
    what remained was pointers to the removed docs and unrelated defects. That keeps project context. Removing
@@ -156,12 +161,15 @@ are in the blast radius, sibling functions were not. 2.4.0 answers both: `brief`
 definitions beside each hunk (replayed on a defGen2 snapshot with that insertion: it lists
 `build_reddit_items` with its "Top-scoring Reddit comments" docstring), and Phase 2 says a printed
 value equal to a configured cap is truncation until traced. **Next:** rerun the same preregistered
-snapshot with 2.4.0. If it still misses, the gap is in how the model hunts, not in what the brief
+snapshot with 2.4.0. The task and runner (`PREREGISTERED.md`, `run.sh`) are on the Mac only, in
+/private/tmp; a droplet run needs copies of both, or it is a different test. Before launching, make sure
+the session loads 2.4.0: the claude.ai copy (`anthropic-skills:afterburn`) is still 2.3.0 until item 7
+is done; valid only if the transcript shows `brief` printing "Untouched neighbours". If it still misses, the gap is in how the model hunts, not in what the brief
 shows; the next lever is a Phase 0 rule that every number in the done-claim explains its value.
 
 ## Where the earlier commits are
 
 - `agent-skills` `3564ce2`: skill + scripts + tests + README row.
-- `~/.claude` `a8b26b3` (local, no remote): tracks the `skills/afterburn` symlink only.
+- `~/.claude` `a8b26b3` (Mac only, local, no remote): tracks the `skills/afterburn` symlink only.
 - Pre-move copy of the skill folder:
   `~/.local/share/agent-skills/replaced/20261103T084743Z/Users/thomasamosson/.claude/skills/afterburn`.
