@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0}body{width:1280px;background:#0d0906;color:#e8ddd0;font:14px/19px Inter,sans-serif;padding:24px}
+#rows{width:700px;background:#2a1f17;border:1px solid #4a3a2c;border-radius:6px;padding:12px}
+.source{white-space:pre;overflow:hidden;text-overflow:ellipsis;max-height:38px;color:#d8cbbd;line-height:19px}
+.ctl{display:flex;gap:8px;margin-top:4px}
+.ctl input{height:30.2px;width:200px;background:#0d0906;border:1px solid #6a5848;border-radius:4px;color:#e8ddd0;padding:0 8px;font:inherit}
+.ctl button{height:30px;background:#0d0906;border:1px solid #6a5848;border-radius:4px;color:#e8ddd0;padding:0 12px;font:inherit}
+.med{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid #4a3a2c}.med button{background:#0d0906;border:1px solid #6a5848;color:#e8ddd0;border-radius:4px;padding:2px 10px}
+summary{color:#d8cbbd;margin-top:8px}
+</style>
+<div id=rows>
+<div class=source>metoprolol 25 mg PO BID
+line two of the pasted source
+line three is clipped away by max-height
+line four is clipped away by max-height</div>
+<div class=ctl><input value="25 mg"><button>Keep</button><button>Stop</button></div>
+<details><summary>2 lines not read as medicines</summary>
+<div class=med><span>Signature: Dr. Example</span><button>Read as med</button></div>
+<div class=med><span>Allergies: none</span><button>Read as med</button></div>
+</details>
+</div>

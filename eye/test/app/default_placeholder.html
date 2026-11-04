@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0}body{width:1280px;background:#0d1117;color:#e6edf3;font:14px/20px Inter,sans-serif;padding:24px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.tile{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;height:120px}.tile h3{font-size:12px;color:#9ea7b3;font-weight:500}.tile div{font-size:28px;line-height:36px;font-weight:600}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:16px}.bar input{height:32px;width:260px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;padding:0 10px;font:inherit}
+.bar button{height:32px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#e6edf3;padding:0 12px;font:inherit}.bar button.go{background:#238636;border-color:#2ea043;color:#fff}
+.bar button:disabled{color:#6e7681}.pill{padding:0 8px;border:1px solid #30363d;border-radius:2em;color:#9ea7b3;font-size:12px}
+.wrap{padding:0}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.band{background:#0d1117;padding:8px 0;color:#9ea7b3}
+</style><div class=wrap><div class=bar id=bar><input placeholder="Search"><button class=go>Save</button><button disabled>Archive</button><span class=pill>Public</span><span class=sr>hidden label</span></div></div>
+<div class=grid id=tiles><div class=tile><h3>Active</h3><div>18</div></div><div class=tile><h3>New</h3><div>3</div></div><div class=tile><h3>Open</h3><div>7</div></div></div>
+<div class=band>Quiet same-color band with no border</div>

@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0}body{width:1280px;height:800px;background:#12100e;color:#e6dfd6;font:13px/18px Inter,sans-serif;display:flex}
+nav{width:190px;background:#171411;border-right:1px solid #2b2520;padding:18px 12px}nav b{display:block;margin:0 8px 16px;font-size:15px}
+nav a{display:block;height:30px;line-height:30px;padding:0 8px;border-radius:6px;color:#a59b8f}nav a.on{background:#231e1a;color:#e6dfd6}
+main{flex:1;padding:20px 24px}
+.main-content-header{display:flex;justify-content:space-between;align-items:center;height:40px}h1{font-size:20px;line-height:26px}
+.tabs span{margin-left:16px;color:#a59b8f}
+.filter-bar{display:flex;align-items:center;gap:8px;height:44px;margin-top:16px;padding:0 12px;background:#2a2420;border:1px solid #4d4238;border-radius:8px}
+.search-field{width:240px;height:30px;background:#0c0a09;border:1px solid #4d4238;border-radius:6px;padding:0 10px;color:#e6dfd6;font:inherit}
+.search-field::placeholder{color:#b3a99c;opacity:1}
+.btn-apply{height:30px;padding:0 14px;border:0;border-radius:6px;background:#d9893f;color:#1a120a;font:600 13px Inter,sans-serif}
+.table-wrap{margin-top:16px;background:#1a1613;border:1px solid #2b2520;border-radius:10px;padding:8px 16px}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:#a59b8f;font-weight:500;padding:8px 0;border-bottom:1px solid #2b2520}td{padding:9px 0;border-bottom:1px solid #231e1a}
+.pill{padding:1px 8px;border-radius:9px;background:#2d2620;color:#c9a97e;font-size:11px}</style>
+<nav><b>somaCURA</b><a class=on>Census</a><a>Notes</a><a>Orders</a><a>Handoff</a><a>Results</a><a>Settings</a></nav>
+<main><div class=main-content-header><h1>Morning census</h1><div class=tabs><span>All</span><span>Mine</span><span>Pending</span></div></div>
+<div class=filter-bar><input class=search-field placeholder="Filter by bed or problem"><button class=btn-apply>Apply</button></div>
+<div class=table-wrap><table><tr><th>Bed</th><th>Problem</th><th>Status</th><th>Owner</th></tr><tr><td>412</td><td>Decompensated cirrhosis</td><td><span class=pill>Rounded</span></td><td>Night team</td></tr><tr><td>418</td><td>Septic shock, improving</td><td><span class=pill>Pending</span></td><td>Day team</td></tr><tr><td>503</td><td>AKI on CKD</td><td><span class=pill>New</span></td><td>Day team</td></tr><tr><td>507</td><td>Acute on chronic HFrEF</td><td><span class=pill>Rounded</span></td><td>Night team</td></tr><tr><td>511</td><td>Hyponatremia</td><td><span class=pill>Pending</span></td><td>Day team</td></tr><tr><td>514</td><td>COPD exacerbation</td><td><span class=pill>Rounded</span></td><td>Day team</td></tr><tr><td>520</td><td>Pancreatitis</td><td><span class=pill>New</span></td><td>Night team</td></tr><tr><td>522</td><td>GI bleed, stable</td><td><span class=pill>Pending</span></td><td>Day team</td></tr><tr><td>603</td><td>Cellulitis</td><td><span class=pill>Rounded</span></td><td>Night team</td></tr></table></div></main>

@@ -1,0 +1,240 @@
+"""Falsifiers for eye check and eye gate, run through the CLI the way an agent runs them."""
+import json, os, shutil, subprocess, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).parent
+EYE = str(HERE.parent / "eye.py")
+APP = HERE / "app"
+env = {k: v for k, v in os.environ.items() if k != "EYE_PROXY"}
+failures, passed = [], 0
+
+def ok(name, cond, detail=""):
+    global passed
+    passed += bool(cond)
+    if not cond: failures.append(f"{name}: {detail}")
+    print(("  ok  " if cond else "  FAIL ") + name + (f"  {detail}" if detail and not cond else ""))
+
+def eye(*a, cwd=None, stdin=None, extra=None):
+    return subprocess.run([sys.executable, EYE, *map(str, a)], capture_output=True, text=True, cwd=cwd, input=stdin, env={**env, **(extra or {})})
+
+def check(page, *a, out=None, cwd=None, extra=None):
+    out = out or tempfile.mkdtemp(dir=SCRATCH)
+    run = eye("check", page, *a, "--limit", "40", "--json", "--out", out, cwd=cwd, extra=extra)
+    return run, (json.loads(run.stdout) if run.stdout.strip().startswith("{") else None)
+
+def codes(r, level=None):
+    return [i["code"] for f in r["all_flags"] for i in f["issues"] if level is None or i["level"] == level]
+
+SCRATCH = tempfile.mkdtemp()
+
+print("the filter bar loop")
+run, r = check(APP / "turn1.html", "--focus", ".filter-bar")
+ok("turn 1 exits 1", run.returncode == 1, run.stderr[-300:])
+ok("bar reported blended at dE 1.0", any(x["facts"].get("sep") == 1.0 and any(i["code"] == "BLENDED" for i in x["issues"]) for x in r["rows"]))
+ok("input and button fail contrast", codes(r, "FAIL").count("LOW_CONTRAST") == 2, codes(r))
+run, r = check(APP / "turn2.html", "--focus", ".filter-bar")
+ok("turn 2 exits 0", run.returncode == 0, codes(r))
+ok("dark-on-orange stays a warning", codes(r) == ["WEAK_CONTRAST"], codes(r))
+
+print("planted layout faults, no pixel guessing")
+run, r = check(APP / "planted.html", "--focus", "#cards")
+c = codes(r, "FAIL")
+ok("2px card drop", "DRIFT" in c, c)
+ok("uneven gaps 20 / 16", "UNEVEN_GAPS" in c, c)
+ok("padding 26 vs 20 through a display:contents wrapper", "PADDING_DRIFT" in c, c)
+ok("clipped title", "CLIPPED" in c, c)
+run, r = check(APP / "planted.html", "--focus", "#mud")
+ok("same-tone bar blended", "BLENDED" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "planted.html", "--focus", "#overlap")
+ok("text collision", "TEXT_OVERLAP" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "planted.html", "--focus", "#tiny")
+ok("visible overflow past its surface", "OVERFLOW" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "planted.html", "--focus", "#note")
+ok("low contrast note", "LOW_CONTRAST" in codes(r, "FAIL"), codes(r))
+
+print("clean UIs stay silent, including the attached verifier's false alarms")
+run, r = check(APP / "clean_dark.html", "--focus", "#tiles")
+# Owner ruling 2026-10-12 (no-mud): fills 1-10 dE apart are mud even with a border. The rejected admit-meds
+# kernel had bordered panels at dE 1.9, so GitHub's 4.8 tiles fail this bar on purpose.
+ok("GitHub-dark tiles at dE 4.8 fail the 10 dE bar despite a border", run.returncode == 1 and set(codes(r, "FAIL")) == {"BLENDED"}, codes(r))
+run, r = check(APP / "clean_dark.html", "--focus", "#bar")
+ok("input, pill, disabled button, sr-only text pass", run.returncode == 0, json.dumps(r["all_flags"])[:400])
+run, r = check(APP / "default_placeholder.html", "--focus", "#bar")
+ok("Chrome's default placeholder on dark fails", "LOW_CONTRAST" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "clean_dark.html")
+ok("same-color plain band and wrappers pass",
+   not [f["sel"] for f in r["all_flags"] if f["sel"] in ("div.band", "div.wrap", "html > body") and any(i["code"] == "BLENDED" for i in f["issues"])],
+   [f["sel"] for f in r["all_flags"]])
+run, r = check(APP / "clean_shadow.html", "--focus", "#g")
+ok("shadow-only cards keep their boxes and pass", run.returncode == 0, codes(r))
+run, r = check(APP / "clean_shadow.html", "--focus", "#ok")
+row = next(x for x in r["rows"] if "ok" in x["sel"])
+ok("high-contrast button is not flagged", run.returncode == 0 and row["facts"]["text"]["lc"] > 90, row)
+run, r = check(APP / "clean_shadow.html", "--focus", "#sparse")
+row = next(x for x in r["rows"] if "sparse" in x["sel"])
+ok("sparse text still reads black on white", row["facts"]["text"]["wcag"] > 15, row["facts"])
+
+print("what is not painted is not measured")
+run, r = check(APP / "hidden.html", "--focus", "#rows")
+ok("clipped lines, closed <details> and 0.2px drift raise nothing",
+   run.returncode == 0 and not set(codes(r)) & {"TEXT_OVERLAP", "INVISIBLE_TEXT", "OVERFLOW", "DRIFT", "BLENDED"}, codes(r))
+run, r = check(APP / "popover.html", "--focus", "#menu")
+ok("absolute menu inside an overflow:hidden card is still measured", r["checked"] >= 2, r["checked"])
+run, r = check(APP / "popover.html", "--focus", "#toast")
+ok("fixed toast inside an overflow:hidden card is measured and fails", run.returncode == 1 and "LOW_CONTRAST" in codes(r, "FAIL"), codes(r))
+
+print("the clean render is the baseline")
+base_repo = Path(tempfile.mkdtemp(dir=SCRATCH))
+bgit = lambda *a: subprocess.run(["git", *a], cwd=base_repo, capture_output=True, text=True)
+bgit("init"); bgit("config", "user.email", "t@t"); bgit("config", "user.name", "t")
+(base_repo / ".gitignore").write_text("eye_out/\n")
+shutil.copy(APP / "turn1.html", base_repo / "page.html"); bgit("add", "-A"); bgit("commit", "-m", "base")
+bcheck = lambda: check(base_repo / "page.html", "--focus", "main", cwd=base_repo, out=base_repo / "eye_out")
+run, r = bcheck()
+ok("clean tree records the baseline and still reports its debt", r["baseline"]["state"] == "recorded" and run.returncode == 1, r["baseline"])
+(base_repo / "page.html").write_text((APP / "turn1.html").read_text().replace("color:#e6dfd6;font:13px", "color:#a8a097;font:13px"))
+run, r = bcheck()
+ok("text dimmed but above the floor fails as TEXT_DIMMER", run.returncode == 1 and "TEXT_DIMMER" in codes(r, "FAIL"), r["baseline"])
+ok("the committed debt is inherited, not blocking", r["baseline"]["inherited"] >= 3 and "LOW_CONTRAST" not in codes(r, "FAIL"), codes(r, "FAIL"))
+run, r = bcheck()
+ok("a dirty tree cannot re-baseline itself", r["baseline"]["state"] == "compared" and "TEXT_DIMMER" in codes(r, "FAIL"), r["baseline"])
+(base_repo / "page.html").write_text((APP / "turn2.html").read_text())
+run, r = bcheck()
+ok("an edit that fixes the bar and dims nothing passes", run.returncode == 0, codes(r, "FAIL"))
+pressed = ("<!doctype html><style>body{background:#0d0906;font:14px Inter;padding:24px}#bar{background:#2e2722;padding:12px;display:flex;gap:8px}"
+           ".b{background:#2e2722;border:1px solid #8a7a6a;padding:4px 10px;color:#b8ab9e}.b[aria-pressed=true]{color:#f4ece4}</style><div id=bar>%s</div>")
+on, off = "<button class=b aria-pressed=true>On</button>", "<button class=b>Off</button>"
+(base_repo / "page.html").write_text(pressed % (on + off + on)); bgit("commit", "-qam", "pressed")
+check(base_repo / "page.html", "--focus", "#bar", cwd=base_repo, out=base_repo / "eye_out")
+(base_repo / "page.html").write_text(pressed % (on + off + on + on))
+run, r = check(base_repo / "page.html", "--focus", "#bar", cwd=base_repo, out=base_repo / "eye_out")
+ok("adding a pressed button does not make its unpressed sibling dimmer", run.returncode == 0 and r["baseline"]["dimmer"] == 0, r["baseline"])
+
+fix = HERE.parent.parent / "no-mud" / "fixtures" / "admit-meds"
+if (fix / "kernel.html").is_file():
+    print("the owner's verdicts on /admit-meds (no-mud fixtures)")
+    am = Path(tempfile.mkdtemp(dir=SCRATCH))
+    agit = lambda *a: subprocess.run(["git", *a], cwd=am, capture_output=True, text=True)
+    agit("init"); agit("config", "user.email", "t@t"); agit("config", "user.name", "t")
+    (am / ".gitignore").write_text("eye_out/\n")
+    shutil.copy(fix / "kernel.html", am / "page.html"); agit("add", "-A"); agit("commit", "-m", "kernel")
+    acheck = lambda: check(am / "page.html", "--focus", ".panel.review", cwd=am, out=am / "eye_out")
+    run, r = acheck()
+    ok("kernel: bordered panel, fields and buttons under dE 10 are BLENDED", codes(r, "FAIL").count("BLENDED") >= 10, codes(r, "FAIL"))
+    shutil.copy(fix / "v1.html", am / "page.html")
+    run, r = acheck()
+    ok("v1, rejected brown wash: fails on dimmed text", run.returncode == 1 and r["baseline"]["dimmer"] > 50, r["baseline"])
+    shutil.copy(fix / "v2.html", am / "page.html")
+    run, r = acheck()
+    ok("v2, accepted: exits 0 with kernel debt inherited", run.returncode == 0 and r["baseline"]["dimmer"] == 0, codes(r, "FAIL"))
+
+print("the brown wash and mud, rebuilt from the admit-meds report, under the owner's thresholds")
+run, r = check(APP / "mud_like.html", "--focus", ".panel.review")
+ok("near-black panel and fields are blended", "BLENDED" in codes(r, "FAIL") and run.returncode == 1, codes(r))
+ok("opacity-dimmed text is reported, never blocks", "DIMMED_TEXT" in codes(r, "warn") and "LOW_CONTRAST" not in codes(r), codes(r))
+run, r = check(APP / "wash_like.html", "--focus", ".panel.review", "--ref", APP / "mud_like.html")
+ok("--ref: the wash fails on its tint and on dimmer text", {"WASH", "TEXT_DIMMER"} <= set(codes(r, "FAIL")) and r["baseline"]["state"] == "compared", codes(r))
+run, r = check(APP / "wash_like.html", "--focus", ".panel.review")
+ok("wash with no baseline and no tokens only warns", "WASH" in codes(r, "warn") and run.returncode == 0, codes(r))
+run, r = check(APP / "fixed_like.html", "--focus", ".panel.review", "--ref", APP / "mud_like.html")
+ok("a grey lift that dims text past 5% fails, as no-mud rules", "TEXT_DIMMER" in codes(r, "FAIL") and "WASH" not in codes(r), codes(r))
+run, r = check(APP / "dark_roast.html", "--focus", ".panel.review")
+ok("Dark Roast without tokens: the warm surface is a warning only", "WASH" in codes(r, "warn"), codes(r))
+run, r = check(APP / "dark_roast.html", "--focus", ".panel.review", "--tokens", APP / "dark_roast_tokens.json")
+ok("Dark Roast with its tokens has no wash at all", "WASH" not in codes(r), codes(r))
+run, r = check(APP / "wash_like.html", "--focus", ".panel.review", "--tokens", APP / "dark_roast_tokens.json")
+ok("a brown outside the palette fails on tokens alone", "WASH" in codes(r, "FAIL"), codes(r))
+run, _ = check(APP / "wash_like.html", "--focus", ".panel.review", "--ref", APP / "states.html")
+ok("a baseline without the focus exits 2", run.returncode == 2 and ".panel.review" in run.stderr, run.stderr[-200:])
+run, _ = check(APP / "turn2.html", "--tokens", "/nonexistent.json")
+ok("a crash exits 2, never 1", run.returncode == 2, run.stderr[-200:])
+
+print("states the page has to be driven into")
+run, r = check(APP / "states.html", "--focus", "#open")
+ok("button clean at rest", run.returncode == 0, codes(r))
+run, r = check(APP / "states.html", "--focus", "#open", "--hover", "#open")
+ok("hover state caught", "INVISIBLE_TEXT" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "states.html", "--focus", "#modal", "--click", "#open")
+ok("modal reached by click and failed", "LOW_CONTRAST" in codes(r, "FAIL"), codes(r))
+run, r = check(APP / "states.html", "--click", "#open")
+ok("covered text is skipped with a note", any("covered" in n for n in r["notes"]), r["notes"])
+
+print("neighbors the edit disturbed")
+tmp = Path(tempfile.mkdtemp(dir=SCRATCH))
+page, out = tmp / "page.html", tmp / "o"
+shutil.copy(APP / "turn1.html", page)
+check(page, "--focus", ".filter-bar", out=out)
+shutil.copy(APP / "turn2.html", page)
+run, r = check(page, "--focus", ".filter-bar", out=out)
+moved = r["outside"]["moves"] if r["outside"] else []
+ok("table moved 12px is named", any(m["moved_px"] == [0, 12] and any("table" in e for e in m["examples"]) for m in moved), moved[:2])
+
+print("failure modes")
+run, _ = check(APP / "turn1.html", "--focus", ".nope")
+ok("missing selector exits 2", run.returncode == 2 and ".nope" in run.stderr, run.stderr[-200:])
+run, _ = check("http://127.0.0.1:9/none", "--focus", "main")
+ok("dead server exits 2", run.returncode == 2, run.stderr[-200:])
+run = eye("check", APP / "turn1.html", "--focus", ".filter-bar", "--out", tempfile.mkdtemp(dir=SCRATCH))
+ok("table prints tags and crops", "#2 div.filter-bar" in run.stdout and "tagged-crop.png" in run.stdout, run.stdout[:300])
+ok("crops exist", all((Path(l.split()[2]).exists() and Path(l.split()[1]).exists()) for l in run.stdout.splitlines() if l.startswith("crops ")))
+
+print("the gate")
+repo = Path(tempfile.mkdtemp(dir=SCRATCH))
+git = lambda *a: subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True)
+git("init"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+(repo / "app.py").write_text("x = 1\n"); (repo / ".gitignore").write_text("eye_out/\n")
+shutil.copy(APP / "turn1.html", repo / "page.html"); git("add", "-A"); git("commit", "-m", "base")
+ok("no UI change passes", eye("gate", cwd=repo).returncode == 0)
+(repo / "app.py").write_text("x = 2\n")
+ok("backend change passes", eye("gate", cwd=repo).returncode == 0)
+(repo / "page.html").write_text((APP / "turn1.html").read_text() + "\n")
+run = eye("gate", cwd=repo)
+ok("unchecked UI change blocks", run.returncode == 2 and "since the last eye check" in run.stderr, run.stderr)
+time.sleep(1.1)
+check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
+run = eye("gate", cwd=repo)
+ok("failing check blocks and names the fault", run.returncode == 2 and "BLENDED" in run.stderr, run.stderr[:300])
+(repo / ".eye-allow").write_text(".filter-bar | BLENDED\n")
+check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
+ok("an allow line without a reason waives nothing", "BLENDED" in eye("gate", cwd=repo).stderr)
+(repo / ".eye-allow").write_text(".filter-bar | BLENDED | design review 11/3\n#placeholder | * | none\n")
+run, r = check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
+bar_codes = [i["code"] for f in r["all_flags"] if f["sel"] == "div.filter-bar" for i in f["issues"] if i["level"] == "FAIL"]
+ok("an allow line with a reason waives that code only", r["allowed"] == 1 and "LOW_CONTRAST" in codes(r, "FAIL") and "BLENDED" not in bar_codes,
+   (r["allowed"], bar_codes))
+os.remove(repo / ".eye-allow")
+time.sleep(1.1)
+hook = '{"cwd": "%s"}' % repo
+check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
+results = [eye("gate", "--hook", "--strikes", "2", stdin=hook).returncode for _ in range(3)]
+ok("hook blocks twice, then hands off to a human", results == [2, 2, 0], results)
+(repo / "page.html").write_text((APP / "turn2.html").read_text())
+ok("stale pass does not count", eye("gate", cwd=repo).returncode == 2)
+time.sleep(1.1)
+run, r = check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
+ok("fixed and rechecked passes", run.returncode == 0 and eye("gate", cwd=repo).returncode == 0, eye("gate", cwd=repo).stderr)
+
+print("outside opinion cites tags")
+class Mock(BaseHTTPRequestHandler):
+    seen = []
+    def log_message(self, *a): pass
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Mock.seen.append(body)
+        text = json.dumps({"verdict": "v", "findings": [{"region": "#3", "category": "hierarchy", "severity": "med", "what": "x", "fix": "y"}]})
+        reply = {"output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}]} if "responses" in self.path else {"steps": [{"type": "model_output", "content": [{"type": "text", "text": text}]}]}
+        data = json.dumps(reply).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+server = HTTPServer(("127.0.0.1", 0), Mock)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_port}"
+run, r = check(APP / "turn2.html", "--focus", ".filter-bar", "--review", "--brief", "warm", extra={"OPENAI_API_KEY": "t", "GEMINI_API_KEY": "t", "EYE_OPENAI_BASE": base, "EYE_GEMINI_BASE": base})
+ok("both models answer and agree on #3", r["findings"][0]["region"] == "#3" and r["findings"][0]["confirmed"], r.get("models"))
+sent = next(b for b in Mock.seen if "input" in b and isinstance(b["input"], list) and b["input"][0].get("role") == "user")
+ok("clean and tagged crops both sent", sum(c["type"] == "input_image" for c in sent["input"][0]["content"]) == 2)
+
+shutil.rmtree(SCRATCH, ignore_errors=True)
+print(f"\n{passed} passed, {len(failures)} failed")
+for f in failures: print("  -", f)
+sys.exit(1 if failures else 0)
