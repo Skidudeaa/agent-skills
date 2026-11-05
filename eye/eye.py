@@ -29,17 +29,22 @@ import base64
 import collections
 import fnmatch
 import hashlib
+import html
+import http.server
 import io
 import json
 import math
 import os
 import pathlib
 import re
+import shutil
+import signal as os_signal  # scipy's signal module is imported below under the bare name
 import subprocess
 import sys
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -1352,6 +1357,13 @@ def draw_tags(crop, rows, offset, s):
 
 def print_table(report):
     print(f"eye check  {report['url']}  focus {report['focus'] or 'page'}  {report['viewport']}@{report['scale']:g}x")
+    seen = report["context"]["seen"]
+    print(f"looked at  {seen['final_url']}  \"{seen['title']}\"" + (f"  matched {seen['matches']}" if seen["matches"] is not None else "")
+          + (f"  text \"{seen['focus_text'][:80]}\"" if seen["focus_text"] else ""))
+    for alarm in report["alarms"]:
+        print(f"ALARM  {alarm}")
+    proof = report["proof"]
+    print(f"proof  {proof['feed'] or proof['html'] + '  (run eye serve for the live feed)'}")
     print(f"crops  {report['clean_crop']}  {report['tagged_crop']}")
     print(f"{report['verdict']}  checked {report['checked']}  fail {report['fails']}  warn {report['warns']}"
           + (f"  allowed {report['allowed']}" if report["allowed"] else ""))
@@ -1399,9 +1411,13 @@ Do not repeat FAIL rows unless your fix differs. An empty findings list is a val
 
 BRIEF: {brief}
 
+OWNER'S DESIGN BAR (judge against it; it overrides generic taste):
+{bar}
+
 MEASURED:
 {measured}
 """
+DESIGN_BAR = pathlib.Path(__file__).with_name("DESIGN_AGENT.md")
 
 
 class Unreadable(Exception):
@@ -1438,6 +1454,13 @@ def open_page(context, url, args, height, shot_path, PlaywrightError):
         page.evaluate("document.fonts.ready")
         survey = page.evaluate(SURVEY_JS, {"focus": args.focus, "cap": 400})
         page.screenshot(path=str(shot_path), caret="hide")
+        # What the page really was: a redirect to a login screen or a selector that matched the wrong
+        # element is the classic "checked the wrong thing for hours". The proof leads with these facts.
+        seen = {"final_url": page.url, "title": page.title(), "matches": None, "focus_text": None}
+        if args.focus:
+            seen["matches"] = page.locator(args.focus).count()
+            seen["focus_text"] = " ".join(page.locator(args.focus).first.inner_text(timeout=5000).split())[:240]
+        survey["seen"] = seen
     except PlaywrightError as err:
         raise Unreadable(f"could not read {url}: {str(err).splitlines()[0]}")
     finally:
@@ -1540,6 +1563,7 @@ def run_check(args):
         # A clean tree renders the committed state, so only it may become the baseline: an agent cannot
         # re-baseline mid-edit to turn its own faults into inherited ones.
         base_file.write_text(json.dumps({"time": time.time(), **baseline_snapshot(nodes, surface)}))
+        shot.save(out / "runs" / f"{key}.base.png")
         baseline = {"state": "recorded", "note": "clean tree: this render is what later edits are compared against"}
     elif base_file.exists():
         base = json.loads(base_file.read_text())
@@ -1601,13 +1625,31 @@ def run_check(args):
               "all_flags": [{"sel": n["sel"], "count": n.get("count", 1), "issues": n["issues"]} for n in failing + warning]}
     if args.review:
         measured = json.dumps({k: report[k] for k in ("rows", "outside", "notes", "surface")}, separators=(",", ":"))
-        prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", measured=measured)
+        bar = DESIGN_BAR.read_text() if DESIGN_BAR.exists() else "(none on file)"
+        prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", bar=bar, measured=measured)
         images = [("Clean crop", clean), ("Tagged crop", tagged)]
         with ThreadPoolExecutor(2) as pool:
             jobs = [pool.submit(call, images, prompt, FINDINGS_SCHEMA, "ui_check") for call in (call_openai, call_gemini)]
             answers = [job.result() for job in jobs]
         report["findings"] = merge_findings(answers)
         report["models"] = answers
+    before = None
+    if ref_survey:
+        before_img = Image.open(ref_path).convert("RGB")
+        rx, ry, rw, rh = ref_survey["focusBox"]
+        before = before_img.crop(px_rect((rx - pad, ry - pad, rw + pad * 2, rh + pad * 2), scale, ref_arr.shape) or (0, 0, before_img.width, before_img.height))
+    elif baseline["state"] == "compared" and (out / "runs" / f"{key}.base.png").exists():
+        before_img = Image.open(out / "runs" / f"{key}.base.png").convert("RGB")
+        if before_img.size == shot.size:
+            before = before_img.crop(crop_box)
+    steps = ([f"waited for {args.wait_for}"] if args.wait_for else []) + [f"clicked {c}" for c in args.click or []] \
+        + ([f"hovered {args.hover}"] if args.hover else []) + (["dark mode"] if args.dark else []) \
+        + (["logged in via --storage-state"] if args.storage_state else [])
+    report["context"] = {"seen": survey["seen"], "git": git_facts(root), "steps": steps, "host": socket_host(),
+                         "cwd": os.getcwd(), "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+    focus_px = px_rect(tuple(survey["focusBox"]), scale, arr.shape) if args.focus else None
+    proof_dir, entry = write_proof(out, report, shot, clean, tagged, before, nodes, crop_box, focus_px, scale)
+    report["proof"] = {"html": str(proof_dir / "proof.html"), "png": str(proof_dir / "proof.png"), "feed": feed_url(entry), "entry": entry}
     (out / "report.json").write_text(json.dumps(report, indent=2))
     state_path = out / "state.json"
     state = json.loads(state_path.read_text()) if state_path.exists() else {"checks": {}}
@@ -1628,6 +1670,408 @@ def run_check(args):
             if answer.get("error"):
                 print(f"model error  {answer['model']}: {answer['error']}")
     return 1 if failing else 0
+
+
+# ---------------------------------------------------------------- proof: show what was seen and decided
+# A verdict nobody can see is a verdict nobody can trust. Every check writes a proof: where it looked
+# (the whole page with the focus box), what state the page was in (final URL, title, how many elements
+# the selector matched, the focused element's own text), what it saw (now, before, coverage), and why it
+# decided each row (the element cut from the real pixels, fill-on-behind swatches, text samples, and the
+# exact images the models received). Proofs land in a feed that `eye serve` shows live on the tailnet.
+
+FEED = pathlib.Path(os.environ.get("EYE_FEED", pathlib.Path.home() / ".eye" / "feed"))
+SERVE_FILE = FEED.parent / "serve.json"
+FEED_KEEP = 300
+STATE_COLORS = {"FAIL": (255, 90, 90), "warn": (242, 169, 59), "ok": (46, 196, 182), "context": (150, 150, 158), "skipped": (110, 110, 118)}
+
+
+def socket_host():
+    return os.uname().nodename.split('.')[0]
+
+
+def git_facts(root):
+    """Branch, HEAD and uncommitted UI files of the tree eye ran in, or None outside git."""
+    run = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, cwd=root)
+    head = run("rev-parse", "--short", "HEAD")
+    if head.returncode != 0:
+        return None
+    dirty = changed_ui_files(root, [p.strip() for p in os.environ.get("EYE_UI", UI_DEFAULT).split(",") if p.strip()]) or []
+    return {"root": str(root), "branch": run("branch", "--show-current").stdout.strip(), "head": head.stdout.strip(),
+            "dirty_ui": dirty[:12], "dirty_count": len(dirty)}
+
+
+def page_view(shot, crop_box, focus_px, width=1400):
+    """The whole page, shrunk, with everything outside the checked area dimmed and the focus boxed."""
+    k = min(1.0, width / shot.width, 2400 / shot.height)
+    view = shot.resize((max(1, int(shot.width * k)), max(1, int(shot.height * k))), Image.LANCZOS)
+    dim = Image.new("RGB", view.size, (0, 0, 0))
+    mask = Image.new("L", view.size, 150)
+    cx0, cy0, cx1, cy1 = (int(v * k) for v in crop_box)
+    ImageDraw.Draw(mask).rectangle((cx0, cy0, cx1, cy1), fill=0)
+    view = Image.composite(dim, view, mask)
+    draw = ImageDraw.Draw(view)
+    if focus_px:
+        fx0, fy0, fx1, fy1 = (int(v * k) for v in focus_px)
+        draw.rectangle((fx0, fy0, fx1, fy1), outline=(242, 169, 59), width=3)
+    return view
+
+
+def coverage_view(clean, nodes, crop_box, scale):
+    """Every element the audit measured inside the crop, outlined by verdict. Grey = covered, not measured."""
+    canvas = clean.copy()
+    draw = ImageDraw.Draw(canvas)
+    for n in nodes:
+        r = px_rect((n["x"], n["y"], n["w"], n["h"]), scale, (10 ** 6, 10 ** 6))
+        if not r:
+            continue
+        x0, y0, x1, y1 = r[0] - crop_box[0], r[1] - crop_box[1], r[2] - crop_box[0], r[3] - crop_box[1]
+        if x1 < 0 or y1 < 0 or x0 > canvas.width or y0 > canvas.height:
+            continue
+        levels = {i["level"] for i in n.get("issues", [])}
+        state = "skipped" if not n.get("measured") else "FAIL" if "FAIL" in levels else "warn" if levels else "ok"
+        draw.rectangle((x0, y0, x1, y1), outline=STATE_COLORS[state], width=1 if state in ("ok", "skipped") else 2)
+    return canvas
+
+
+def chip(shot, row, scale, side=300):
+    """The element itself, cut from the screenshot with a little context and enlarged without smoothing."""
+    x, y, w, h = row["box"]
+    m = 6
+    r = px_rect((x - m, y - m, w + 2 * m, h + 2 * m), scale, (shot.height, shot.width))
+    if not r:
+        return None
+    piece = shot.crop(r)
+    k = max(1, min(4, int(side / max(piece.width, piece.height, 1)) or 1))
+    piece = piece.resize((piece.width * k, piece.height * k), Image.NEAREST)
+    if max(piece.size) > side * 2:
+        f = side * 2 / max(piece.size)
+        piece = piece.resize((max(1, int(piece.width * f)), max(1, int(piece.height * f))), Image.LANCZOS)
+    return piece
+
+
+def composite(report, view, tagged):
+    """One PNG an agent can open and a human can glance at: banner, where it looked, what it flagged."""
+    W = 1400
+    fit = lambda im, cap: im.resize((int(im.width * min(1, W / im.width, cap / im.height)), int(im.height * min(1, W / im.width, cap / im.height))), Image.LANCZOS)
+    a, b = fit(view, 1100), fit(tagged, 1500)
+    banner_h = 86
+    out = Image.new("RGB", (W, banner_h + a.height + b.height + 24), (8, 9, 11))
+    draw = ImageDraw.Draw(out)
+    big, small = ImageFont.load_default(size=26), ImageFont.load_default(size=16)
+    ok = report["verdict"] == "PASS"
+    draw.rectangle((0, 0, 120, banner_h), fill=STATE_COLORS["ok"] if ok else STATE_COLORS["FAIL"])
+    draw.text((60, banner_h / 2), report["verdict"], fill=(0, 0, 0), font=big, anchor="mm")
+    seen = report["context"]["seen"]
+    draw.text((136, 14), f"{report['focus'] or 'whole page'}   fail {report['fails']}  warn {report['warns']}  checked {report['checked']}", fill=(232, 230, 227), font=big)
+    draw.text((136, 52), f"{seen['final_url']}   {report['viewport']}@{report['scale']:g}x   {time.strftime('%H:%M:%S')}", fill=(163, 167, 174), font=small)
+    out.paste(a, (0, banner_h + 8))
+    out.paste(b, (0, banner_h + a.height + 16))
+    return out
+
+
+def context_alarms(report):
+    """Facts about the page that mean the check may have looked at the wrong thing."""
+    seen, alarms = report["context"]["seen"], []
+    # Host and path only: apps rewrite their own query and hash (history.replaceState), a redirect changes the page.
+    where = lambda u: urllib.parse.urlsplit(u)[:3]
+    if where(seen["final_url"]) != where(report["url"]):
+        alarms.append(f"Redirected: asked for {report['url']}, rendered {seen['final_url']}.")
+    if seen["matches"] and seen["matches"] > 1:
+        alarms.append(f"--focus {report['focus']} matched {seen['matches']} elements; only the first was checked.")
+    if report["focus"] and not seen["focus_text"]:
+        alarms.append("The focused element has no visible text. Confirm it is the area you meant.")
+    git = report["context"]["git"]
+    if git and git["dirty_count"] and report["baseline"]["state"] == "none":
+        alarms.append(f"{git['dirty_count']} UI files uncommitted and no baseline: every FAIL counts against this change.")
+    return alarms
+
+
+def esc(v):
+    return html.escape(str(v), quote=True)
+
+
+PROOF_CSS = """
+:root{--void:#08090b;--panel:#1f232a;--raised:#353b45;--ink:#e8e6e3;--muted:#c2c6cc;--amber:#f2a93b;--teal:#2ec4b6;--red:#ff5a5a}
+*{box-sizing:border-box}body{margin:0;background:var(--void);color:var(--ink);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;gap:16px;align-items:stretch;background:var(--panel);border-bottom:1px solid var(--raised)}
+.verdict{display:flex;align-items:center;padding:0 22px;font:700 22px/1 ui-monospace,Menlo,monospace;color:#000}
+.verdict.PASS{background:var(--teal)}.verdict.FAIL{background:var(--red)}
+.head{padding:12px 0;min-width:0}.head h1{margin:0;font-size:18px}.head .sub{color:var(--muted);font:12px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+main{padding:16px;display:grid;gap:16px;max-width:1500px}
+section{background:var(--panel);border-radius:8px;padding:14px}
+h2{margin:0 0 10px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--amber)}
+.alarm{background:#4a1d1d;border-left:4px solid var(--red);padding:10px 12px;border-radius:6px;margin-bottom:8px;font-weight:600}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0;font:12px ui-monospace,Menlo,monospace}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+img{max-width:100%;display:block;border-radius:4px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pair figure{margin:0}
+figcaption{color:var(--muted);font-size:12px;margin:0 0 6px}
+.tabs{display:flex;gap:6px;margin-bottom:10px}.tabs button{background:var(--raised);color:var(--ink);border:0;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--amber);color:#000;font-weight:700}
+.row{display:grid;grid-template-columns:minmax(120px,300px) 1fr;gap:14px;padding:12px 0;border-top:1px solid var(--raised)}
+.row:first-of-type{border-top:0}
+.tag{display:inline-block;min-width:34px;text-align:center;padding:1px 6px;border-radius:4px;font:700 12px ui-monospace,Menlo,monospace;color:#000;margin-right:8px}
+.tag.FAIL{background:var(--red)}.tag.warn{background:var(--amber)}.tag.ok{background:var(--teal)}.tag.context{background:#96969e}
+.sel{font:13px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.issue{margin:6px 0 0;font-size:13px}.issue b{font-family:ui-monospace,Menlo,monospace}
+.issue.FAIL b{color:var(--red)}.issue.warn b,.issue.inherited b{color:var(--amber)}.issue.inherited{color:var(--muted)}
+.sw{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font:12px ui-monospace,Menlo,monospace}
+.swatch{display:flex;align-items:center;gap:8px;background:var(--raised);padding:6px 8px;border-radius:6px}
+.blk{width:44px;height:28px;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.nest{display:flex;align-items:center;justify-content:center;width:64px;height:40px;border-radius:4px}
+.nest i{display:block;width:36px;height:20px;border-radius:3px}
+.text{padding:4px 10px;border-radius:4px;font:600 15px ui-sans-serif,system-ui,sans-serif}
+.finding{padding:10px 0;border-top:1px solid var(--raised)}.finding .who{color:var(--muted);font-size:12px}
+.legend span{margin-right:14px;font-size:12px}.legend i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}
+@media (max-width:820px){.pair,.row{grid-template-columns:1fr}}
+"""
+
+PROOF_JS = """
+document.querySelectorAll('.tabs').forEach(t=>t.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+t.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));document.getElementById(t.dataset.img).src=b.dataset.src;}));
+"""
+
+
+def proof_html(report, files, alarms):
+    seen, git = report["context"]["seen"], report["context"]["git"]
+    base = report["baseline"]
+    base_line = (f"compared with {base['recorded']}: {base['dimmer']} texts dimmer, {base['inherited']} FAILs inherited"
+                 if base["state"] == "compared" else f"{base['state']}: {base['note']}")
+    steps = report["context"]["steps"]
+    facts = [("asked for", report["url"]), ("rendered", seen["final_url"]), ("title", seen["title"] or "(none)"),
+             ("focus", report["focus"] or "whole page"), ("matched", seen["matches"] if seen["matches"] is not None else "n/a"),
+             ("focus text", seen["focus_text"] or "(no text)"), ("state", ", ".join(steps) or "loaded, nothing clicked"),
+             ("viewport", f"{report['viewport']} @{report['scale']:g}x"), ("baseline", base_line),
+             ("coverage", f"{report['checked']} measured · " + " · ".join(report["notes"]) if report["notes"] else f"{report['checked']} measured"),
+             ("tree", f"{git['root']} {git['branch']}@{git['head']} · {git['dirty_count']} uncommitted UI files" + (f": {', '.join(git['dirty_ui'])}" if git["dirty_ui"] else "") if git else "not a git repo"),
+             ("ran", f"{report['context']['host']} {report['context']['cwd']} {report['context']['time']}")]
+    parts = [f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+             f"<title>eye {esc(report['verdict'])} {esc(report['focus'] or '')}</title><style>{PROOF_CSS}</style></head><body>",
+             f"<header><div class='verdict {esc(report['verdict'])}'>{esc(report['verdict'])}</div><div class=head>"
+             f"<h1>{esc(report['focus'] or 'whole page')} · fail {report['fails']} · warn {report['warns']}</h1>"
+             f"<div class=sub>{esc(seen['final_url'])} · {esc(report['context']['time'])}</div></div></header><main>"]
+    if alarms:
+        parts.append("<section><h2>Check these first</h2>" + "".join(f"<div class=alarm>{esc(a)}</div>" for a in alarms) + "</section>")
+    parts.append("<section><h2>Where it looked</h2><div class=pair><figure><figcaption>Whole page. Dimmed = outside the checked area. Amber = --focus.</figcaption>"
+                 f"<img src='{files['page']}' alt='whole page with focus box'></figure><dl>"
+                 + "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in facts) + "</dl></div></section>")
+    tabs = [("Tagged", files["tagged"]), ("Clean", files["clean"]), ("Coverage", files["coverage"])]
+    if files.get("before"):
+        tabs.insert(1, ("Before", files["before"]))
+    parts.append("<section><h2>What it saw</h2><div class=tabs data-img=seen>"
+                 + "".join(f"<button type=button aria-pressed={'true' if i == 0 else 'false'} data-src='{src}'>{esc(name)}</button>" for i, (name, src) in enumerate(tabs))
+                 + "</div><div class=legend><span><i style='background:#ff5a5a'></i>FAIL</span><span><i style='background:#f2a93b'></i>warn</span>"
+                 "<span><i style='background:#2ec4b6'></i>measured, fine</span><span><i style='background:#6e6e76'></i>covered, not measured</span></div>"
+                 f"<img id=seen src='{files['tagged']}' alt='checked area'></section>")
+    if files.get("before"):
+        parts.append(f"<section><h2>Before and now</h2><div class=pair><figure><figcaption>Before ({esc(base.get('recorded', ''))})</figcaption>"
+                     f"<img src='{files['before']}' alt=before></figure><figure><figcaption>Now</figcaption><img src='{files['clean']}' alt=now></figure></div></section>")
+    rows = [r for r in report["rows"] if not r["context"]]
+    flagged = [r for r in rows if r["state"] in ("FAIL", "warn")] or rows[:6]
+    parts.append(f"<section><h2>What it decided · {len(flagged)} of {len(rows)} tags</h2>")
+    for r in flagged:
+        f = r["facts"]
+        sw = []
+        if "behind" in f:
+            sw.append(f"<span class=swatch><span class=nest style='background:{f['behind']}'><i style='background:{f['fill']}'></i></span>"
+                      f"fill {f['fill']} on {f['behind']} · dE {f['sep']} · edge {f['edge']}</span>")
+        elif "fill" in f:
+            sw.append(f"<span class=swatch><span class=blk style='background:{f['fill']}'></span>fill {f['fill']}</span>")
+        if "text" in f:
+            t = f["text"]
+            sw.append(f"<span class=swatch><span class=text style='color:{t['fg']};background:{t['bg']}'>Aa 12</span>"
+                      f"{t['fg']} on {t['bg']} · Lc {t['lc']:g} · WCAG {t['wcag']}</span>")
+        chip_img = files["chips"].get(r["id"])
+        issues = "".join(f"<p class='issue {esc(i['level'])}'><b>{esc(i['level'].upper())} {esc(i['code'])}</b> {esc(i['text'])}</p>" for i in r["issues"])
+        count = f" ×{r['count']}" if r["count"] > 1 else ""
+        parts.append(f"<div class=row><div>{f'<img src={chr(39)}{chip_img}{chr(39)} alt=element>' if chip_img else ''}</div><div>"
+                     f"<div><span class='tag {esc(r['state'])}'>#{r['id']}</span><span class=sel>{esc(r['sel'])}{count}</span></div>"
+                     f"<div class=sw>{''.join(sw)}</div>{issues or '<p class=issue>No issue. Shown for context.</p>'}"
+                     + (f"<p class=issue>{esc(' · '.join(r['spacing']))}</p>" if r["spacing"] else "") + "</div></div>")
+    tagged_sels = {r["sel"] for r in rows}
+    untagged = [f for f in report["all_flags"] if f["sel"] not in tagged_sels]
+    if untagged:
+        parts.append(f"<p class=issue><b>{len(untagged)} more flagged selectors, not tagged (over --limit):</b></p>")
+        for f in untagged:
+            parts.append(f"<div class=row><div></div><div><span class=sel>{esc(f['sel'])}{' ×' + str(f['count']) if f['count'] > 1 else ''}</span>"
+                         + "".join(f"<p class='issue {esc(i['level'])}'><b>{esc(i['level'].upper())} {esc(i['code'])}</b> {esc(i['text'])}</p>" for i in f["issues"])
+                         + "</div></div>")
+    parts.append("</section>")
+    if report.get("models"):
+        parts.append("<section><h2>What the models said</h2><p class=issue>They received exactly two images: the Clean and Tagged crops above, plus the measured rows as JSON.</p>")
+        for finding in report.get("findings", []):
+            for note in finding["notes"]:
+                parts.append(f"<div class=finding><span class='tag {'FAIL' if finding['confirmed'] else 'warn'}'>{esc(finding['region'])}</span>"
+                             f"<b>{esc(finding['severity'])} {esc(finding['category'])}</b> {'(both models)' if finding['confirmed'] else '(one model)'}"
+                             f"<div class=who>{esc(note['model'])}</div><p class=issue>{esc(note['what'])}</p><p class=issue><b>Fix</b> {esc(note['fix'])}</p></div>")
+        for answer in report["models"]:
+            if answer.get("error"):
+                parts.append(f"<div class=alarm>{esc(answer['model'])} failed: {esc(answer['error'])}</div>")
+        parts.append("</section>")
+    parts.append(f"</main><script>{PROOF_JS}</script></body></html>")
+    return "".join(parts)
+
+
+def write_proof(out, report, shot, clean, tagged, before, nodes, crop_box, focus_px, scale):
+    """Write out/proof/ (proof.html, proof.png and its images) and copy it into the live feed. Returns (dir, feed id)."""
+    pdir = out / "proof"
+    if pdir.exists():
+        shutil.rmtree(pdir)
+    (pdir / "chips").mkdir(parents=True)
+    view = page_view(shot, crop_box, focus_px)
+    view.save(pdir / "page.jpg", quality=88)
+    clean.save(pdir / "clean.png")
+    tagged.save(pdir / "tagged.png")
+    coverage_view(clean, nodes, crop_box, scale).save(pdir / "coverage.png")
+    files = {"page": "page.jpg", "clean": "clean.png", "tagged": "tagged.png", "coverage": "coverage.png", "chips": {}}
+    if before is not None:
+        before.save(pdir / "before.png")
+        files["before"] = "before.png"
+    for r in report["rows"]:
+        if r["context"] or r["state"] not in ("FAIL", "warn"):
+            continue
+        piece = chip(shot, r, scale)
+        if piece:
+            piece.save(pdir / "chips" / f"{r['id']}.png")
+            files["chips"][r["id"]] = f"chips/{r['id']}.png"
+    alarms = context_alarms(report)
+    report["alarms"] = alarms
+    (pdir / "proof.html").write_text(proof_html(report, files, alarms))
+    composite(report, view, tagged).save(pdir / "proof.png")
+    git = report["context"]["git"]
+    meta = {"time": time.time(), "verdict": report["verdict"], "fails": report["fails"], "warns": report["warns"],
+            "focus": report["focus"], "url": report["context"]["seen"]["final_url"], "alarms": alarms,
+            "repo": pathlib.Path(git["root"]).name if git else pathlib.Path(report["context"]["cwd"]).name,
+            "head": git["head"] if git else None, "dirty": git["dirty_count"] if git else None, "host": report["context"]["host"]}
+    (pdir / "meta.json").write_text(json.dumps(meta))
+    entry = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}-{os.getpid() % 10000}"
+    FEED.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(pdir, FEED / entry)
+    for old in sorted(p for p in FEED.iterdir() if p.is_dir())[:-FEED_KEEP]:
+        shutil.rmtree(old)
+    return pdir, entry
+
+
+def feed_url(entry):
+    """The live feed link for an entry, when `eye serve` is running on this machine; else None."""
+    if not SERVE_FILE.exists():
+        return None
+    info = json.loads(SERVE_FILE.read_text())
+    try:
+        os.kill(info["pid"], 0)
+    except (ProcessLookupError, PermissionError):
+        return None
+    return f"{info['url']}#{entry}"
+
+
+FEED_HTML = """<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>eye feed</title><style>
+:root{--void:#08090b;--panel:#1f232a;--raised:#353b45;--ink:#e8e6e3;--muted:#c2c6cc;--amber:#f2a93b;--teal:#2ec4b6;--red:#ff5a5a}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--void);color:var(--ink);font:14px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif;display:grid;grid-template-columns:340px 1fr}
+aside{background:var(--panel);overflow:auto;border-right:1px solid var(--raised)}
+.top{position:sticky;top:0;background:var(--panel);padding:12px 14px;border-bottom:1px solid var(--raised);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.top b{font:700 15px ui-monospace,Menlo,monospace;color:var(--amber)}
+.top button{background:var(--raised);color:var(--ink);border:0;border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+.top button[aria-pressed=true]{background:var(--teal);color:#000;font-weight:700}
+.card{display:grid;grid-template-columns:64px 1fr;gap:10px;padding:10px 14px;border-bottom:1px solid var(--raised);cursor:pointer;color:inherit;text-decoration:none}
+.card:hover{background:#2a2f37}.card[aria-current=true]{background:var(--raised);box-shadow:inset 4px 0 0 var(--amber)}
+.card.new{animation:flash 1.6s}@keyframes flash{from{background:#5a4318}to{background:transparent}}
+.thumb{width:64px;height:48px;object-fit:cover;object-position:top;border-radius:4px;background:#000}
+.v{display:inline-block;font:700 11px ui-monospace,Menlo,monospace;padding:1px 6px;border-radius:4px;color:#000}
+.v.PASS{background:var(--teal)}.v.FAIL{background:var(--red)}
+.f{font:12px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}.m{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.al{color:var(--red);font-size:12px;font-weight:600}
+iframe{border:0;width:100%;height:100%;background:var(--void)}
+.empty{padding:40px;color:var(--muted)}
+@media (max-width:820px){body{grid-template-columns:1fr;grid-template-rows:40vh 60vh}aside{border-right:0;border-bottom:1px solid var(--raised)}}
+</style></head><body><aside><div class=top><b>eye</b><span class=m id=count></span><button id=follow type=button aria-pressed=true>Follow latest</button></div><div id=list></div></aside>
+<main><iframe id=view title="proof"></iframe><div class=empty id=empty>No checks yet. Run eye check; each one appears here within two seconds.</div></main>
+<script>
+let seen=new Set(),current=null,follow=true,first=true;
+const ago=t=>{const s=Math.round(Date.now()/1000-t);return s<60?s+'s':s<3600?Math.round(s/60)+'m':Math.round(s/3600)+'h'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function show(id){current=id;document.getElementById('view').src=id+'/proof.html';document.getElementById('empty').hidden=true;
+  history.replaceState(null,'','#'+id);document.querySelectorAll('.card').forEach(c=>c.setAttribute('aria-current',c.dataset.id===id));}
+document.getElementById('follow').onclick=e=>{follow=!follow;e.target.setAttribute('aria-pressed',follow);if(follow)tick();};
+async function tick(){let items;try{items=await (await fetch('feed.json',{cache:'no-store'})).json()}catch(e){document.getElementById('count').textContent='server gone';return}
+  const list=document.getElementById('list');
+  list.innerHTML=items.map(i=>`<a class="card${!first&&!seen.has(i.id)?' new':''}" data-id="${i.id}" href="#${i.id}">
+   <img class=thumb loading=lazy src="${i.id}/clean.png" alt="">
+   <div><span class="v ${esc(i.verdict)}">${esc(i.verdict)}</span> <span class=m>${ago(i.time)} · fail ${i.fails} · warn ${i.warns}</span>
+   <div class=f>${esc(i.focus||'whole page')}</div><div class=m>${esc(i.repo)}${i.head?'@'+esc(i.head):''}${i.dirty?' +'+i.dirty+' dirty':''} · ${esc(i.url)}</div>
+   ${(i.alarms||[]).map(a=>`<div class=al>${esc(a)}</div>`).join('')}</div></a>`).join('');
+  list.querySelectorAll('.card').forEach(c=>c.onclick=e=>{e.preventDefault();follow=false;document.getElementById('follow').setAttribute('aria-pressed',false);show(c.dataset.id)});
+  document.getElementById('count').textContent=items.length+' checks';
+  const fresh=items.filter(i=>!seen.has(i.id));items.forEach(i=>seen.add(i.id));
+  const want=first&&location.hash.length>1?location.hash.slice(1):null;
+  if(want)show(want);else if(items.length&&(follow&&(fresh.length||!current)))show(items[0].id);else if(current)show_mark();
+  first=false;}
+function show_mark(){document.querySelectorAll('.card').forEach(c=>c.setAttribute('aria-current',c.dataset.id===current));}
+tick();setInterval(tick,2000);
+</script></body></html>"""
+
+
+def tailnet_ip():
+    """This machine's Tailscale IPv4, or None."""
+    for exe in ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
+        try:
+            done = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            continue
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.split()[0]
+    return None
+
+
+def run_serve(args):
+    """Serve the live feed of proofs. Binds to the Tailscale address by default so the screenshots stay on the tailnet."""
+    host = args.host or tailnet_ip() or "127.0.0.1"
+    FEED.mkdir(parents=True, exist_ok=True)
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(FEED), **kw)
+
+        def log_message(self, *a):
+            pass  # A request line per two-second poll would bury the URL the user needs.
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html"):
+                return self.reply(FEED_HTML.encode(), "text/html; charset=utf-8")
+            if path == "/feed.json":
+                items = []
+                for d in sorted((p for p in FEED.iterdir() if p.is_dir()), reverse=True)[:150]:
+                    meta = d / "meta.json"
+                    if meta.exists():
+                        items.append({"id": d.name, **json.loads(meta.read_text())})
+                return self.reply(json.dumps(items).encode(), "application/json")
+            return super().do_GET()
+
+        def reply(self, body, kind):
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    try:
+        server = http.server.ThreadingHTTPServer((host, args.port), Handler)
+    except OSError as err:
+        print(f"eye serve: cannot bind {host}:{args.port}: {err}", file=sys.stderr)
+        return 2
+    url = f"http://{host}:{args.port}/"
+    os_signal.signal(os_signal.SIGTERM, lambda *a: sys.exit(0))  # systemd and kill stop it with SIGTERM: still remove serve.json
+    SERVE_FILE.write_text(json.dumps({"url": url, "pid": os.getpid()}))
+    print(f"eye feed  {url}\nleave it open: every eye check on this machine appears within two seconds", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        SERVE_FILE.unlink(missing_ok=True)
+    return 0
 
 
 # ---------------------------------------------------------------- definition of done
@@ -1734,13 +2178,16 @@ def main():
     p.add_argument("--brief", default="")
     p.add_argument("--json", action="store_true")
     p.add_argument("--out", help="output folder, default eye_out at the git root")
+    p = sub.add_parser("serve", help="live feed of every check's proof, on the tailnet")
+    p.add_argument("--host", help="address to bind, default this machine's Tailscale IPv4, else 127.0.0.1")
+    p.add_argument("--port", type=int, default=7788)
     p = sub.add_parser("gate", help="exit 0 only when checked UI work is clean")
     p.add_argument("--ui", default=os.environ.get("EYE_UI", UI_DEFAULT), help="comma-separated globs that count as UI files")
     p.add_argument("--hook", action="store_true", help="read Claude Code Stop hook JSON from stdin")
     p.add_argument("--strikes", type=int, default=4, help="identical hook blocks before letting a human take over")
     p.add_argument("--out")
     args = parser.parse_args()
-    if MISSING and args.command != "gate":
+    if MISSING and args.command not in ("gate", "serve"):
         print(f"eye {args.command} could not run under {sys.executable}: {MISSING}\n"
               f"  fix: run {__file__} directly (uv builds its pinned environment), or pip install pillow numpy scipy playwright",
               file=sys.stderr)
@@ -1749,6 +2196,8 @@ def main():
         sys.exit(run_check(args))
     if args.command == "gate":
         sys.exit(run_gate(args))
+    if args.command == "serve":
+        sys.exit(run_serve(args))
     if args.command == "measure":
         report, shot, _ = measure(args.shot, args.ref, args.tokens, args.scale, args.crop, args.halo)
         out = pathlib.Path(args.out)

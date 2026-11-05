@@ -27,6 +27,7 @@ def codes(r, level=None):
     return [i["code"] for f in r["all_flags"] for i in f["issues"] if level is None or i["level"] == level]
 
 SCRATCH = tempfile.mkdtemp()
+env["EYE_FEED"] = str(Path(SCRATCH) / "feed")  # never write test proofs into the real feed
 
 print("the filter bar loop")
 run, r = check(APP / "turn1.html", "--focus", ".filter-bar")
@@ -170,6 +171,52 @@ run, r = check(page, "--focus", ".filter-bar", out=out)
 moved = r["outside"]["moves"] if r["outside"] else []
 ok("table moved 12px is named", any(m["moved_px"] == [0, 12] and any("table" in e for e in m["examples"]) for m in moved), moved[:2])
 
+print("the proof shows what it saw and decided")
+run, r = check(APP / "planted.html", "--focus", "#note")
+pd = Path(r["proof"]["html"]).parent
+ok("proof page, composite, page view, crops and coverage written",
+   all((pd / f).is_file() for f in ("proof.html", "proof.png", "page.jpg", "clean.png", "tagged.png", "coverage.png", "meta.json")), sorted(x.name for x in pd.iterdir()))
+ok("every flagged tag gets its element cut from the pixels",
+   {f"{x['id']}.png" for x in r["rows"] if x["state"] in ("FAIL", "warn") and not x["context"]} <= {c.name for c in (pd / "chips").iterdir()}, list((pd / "chips").iterdir()))
+ok("proof copied into the feed", (Path(env["EYE_FEED"]) / r["proof"]["entry"] / "proof.html").is_file(), r["proof"])
+seen = r["context"]["seen"]
+ok("context names the rendered page, match count and the focused element's own text",
+   seen["final_url"].endswith("planted.html") and seen["matches"] == 1 and seen["focus_text"], seen)
+ok("a clean single match raises no alarm", r["alarms"] == [], r["alarms"])
+html_text = (pd / "proof.html").read_text()
+ok("proof page shows the verdict, the measured swatches and the issue text",
+   r["verdict"] in html_text and "LOW_CONTRAST" in html_text and "class=swatch" in html_text, html_text[:300])
+run, r = check(APP / "planted.html", "--focus", "div")
+ok("a selector matching many elements is an alarm", any("matched" in a for a in r["alarms"]), r["alarms"])
+
+class Redirect(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/app":
+            self.send_response(302); self.send_header("Location", "/login"); self.end_headers(); return
+        body = b"<!doctype html><body style='background:#111;color:#eee'><form id=login><h1>Sign in</h1><input placeholder=user></form></body>"
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+rs = HTTPServer(("127.0.0.1", 0), Redirect)
+threading.Thread(target=rs.serve_forever, daemon=True).start()
+run, r = check(f"http://127.0.0.1:{rs.server_port}/app", "--focus", "body")
+ok("a redirect to a login page is the first alarm", r and r["alarms"] and r["alarms"][0].startswith("Redirected"), r and r["alarms"])
+rs.shutdown()
+
+port = (lambda sk: (sk.bind(("127.0.0.1", 0)), sk.getsockname()[1], sk.close())[1])(__import__("socket").socket())
+srv = subprocess.Popen([sys.executable, EYE, "serve", "--host", "127.0.0.1", "--port", str(port)], env=env, stdout=subprocess.PIPE, text=True)
+first_line = srv.stdout.readline()
+import urllib.request
+feed = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/feed.json", timeout=5).read())
+index = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
+ok("eye serve lists every check, newest first, with verdict and alarms",
+   len(feed) >= 3 and feed[0]["id"] > feed[-1]["id"] and "Redirected" in " ".join(feed[0]["alarms"]), [(i["id"], i["verdict"]) for i in feed][:4])
+ok("eye serve page polls the feed", "feed.json" in index and "Follow latest" in index, index[:200])
+proof_page = urllib.request.urlopen(f"http://127.0.0.1:{port}/{feed[0]['id']}/proof.html", timeout=5).read().decode()
+ok("eye serve serves each proof", "Where it looked" in proof_page, proof_page[:200])
+run, r = check(APP / "planted.html", "--focus", "#note")
+ok("with the server up, check prints the live link", r["proof"]["feed"] == f"http://127.0.0.1:{port}/#{r['proof']['entry']}", r["proof"])
+srv.terminate(); srv.wait(timeout=10)
+
 print("failure modes")
 run, _ = check(APP / "turn1.html", "--focus", ".nope")
 ok("missing selector exits 2", run.returncode == 2 and ".nope" in run.stderr, run.stderr[-200:])
@@ -233,6 +280,15 @@ run, r = check(APP / "turn2.html", "--focus", ".filter-bar", "--review", "--brie
 ok("both models answer and agree on #3", r["findings"][0]["region"] == "#3" and r["findings"][0]["confirmed"], r.get("models"))
 sent = next(b for b in Mock.seen if "input" in b and isinstance(b["input"], list) and b["input"][0].get("role") == "user")
 ok("clean and tagged crops both sent", sum(c["type"] == "input_image" for c in sent["input"][0]["content"]) == 2)
+prompt_text = " ".join(c.get("text", "") for c in sent["input"][0]["content"])
+ok("the owner's design bar goes to the models", "OWNER'S DESIGN BAR" in prompt_text and "unmistakable visual hierarchy" in prompt_text, prompt_text[:200])
+proof_text = Path(r["proof"]["html"]).read_text()
+ok("the proof shows what each model said, pinned to its tag", "What the models said" in proof_text and ">#3<" in proof_text, proof_text[-600:])
+lim_out = tempfile.mkdtemp(dir=SCRATCH)
+run = eye("check", APP / "planted.html", "--limit", "3", "--json", "--out", lim_out)  # check() would append --limit 40
+r = json.loads(run.stdout)
+proof_text = Path(r["proof"]["html"]).read_text()
+ok("flags beyond --limit are still listed in the proof", "not tagged (over --limit)" in proof_text, r["notes"])
 
 shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"\n{passed} passed, {len(failures)} failed")

@@ -25,6 +25,23 @@ Run it as an executable. uv builds its pinned environment, so a directory's Pyth
 
 Do not claim a color, a lift, or a contrast the table contradicts. A verdict is not done until the exit code says so.
 
+## Show the owner what you saw
+
+The owner does not trust a verdict he cannot see. Every check writes a proof page: the whole page with the checked area boxed, what the page really was (final URL, title, how many elements `--focus` matched, the focused element's own text, git branch@HEAD and uncommitted UI files), before/now/coverage views, each flagged element cut from the real pixels with its measured swatches, and what each model said pinned to its tag.
+
+- The table's `looked at` line comes first. If it names the wrong page, a login screen, or the wrong element, stop: nothing below it counts.
+- `ALARM` lines (redirected, `--focus` matched several elements, no baseline on a dirty tree) mean the check may have looked at the wrong thing. Resolve them before reading any FAIL.
+- Put the `proof` line in your reply after every check, verbatim. It is a live link when `eye serve` runs on that machine, otherwise a local `proof.html`.
+- `eye_out/proof/proof.png` is one image of banner + where it looked + tagged crop. Open it yourself before you report.
+
+Live feed, once per machine. It binds to the Tailscale address, so screenshots stay on the tailnet:
+
+```bash
+~/.agents/skills/eye/eye.py serve        # prints http://<tailscale-ip>:7788/ ; leave it open on a second screen
+```
+
+Every check on that machine shows up there within two seconds, newest first, with alarms in red. Proofs live in `~/.eye/feed` (last 300; `EYE_FEED` moves it). Render only synthetic or de-identified data: the feed keeps screenshots.
+
 Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it tight, because a smaller area gives a cleaner crop and table.
 
 ## Options
@@ -36,7 +53,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `--wait-for SEL`: wait for data to load.
 - `--storage-state auth.json`: logged-in apps. Create it once with `uvx playwright@1.58.0 codegen --save-storage=auth.json URL`.
 - `--tokens tokens.json`: warn on colors outside the token set. A warm dark surface outside the palette fails as a wash.
-- `--review --brief "dense, warm, quiet"`: also ask Terra and Argon, with findings cited by tag. Two paid calls. Use it once the table is clean.
+- `--review --brief "dense, warm, quiet"`: also ask Terra and Argon, with findings cited by tag. Two paid calls. Use it once the table is clean. Both models judge against the owner's bar in `DESIGN_AGENT.md` beside `eye.py`.
 - `--limit N`: number of tags. Default 14.
 
 ## What the table means
