@@ -27,6 +27,8 @@ machine reaches every agent on every machine after a sync.
 | `afterburn` | Right after a task is "done", in the same session: list three readings of the task and flag the ones that weren't built, check the done-claim against the session transcript and git (every HELD verdict needs a counter-case), run a two-way revert check on the tests, dump what you learned before it's lost, and write a record that a script checks. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready |
 | `cold-read` | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
 
+Evaluated third-party tools, not adopted: `handoff-compact` mod — see `EVAL-2026-11-05-handoff-compact.md`.
+
 ---
 
 ## The only two commands you need
