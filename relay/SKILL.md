@@ -116,7 +116,7 @@ Inspect the artifacts before routing each handoff. Open the decisive screenshot 
 
 ## Completion gates
 
-Gates come from the mission file and grow through discovery. Measurement gates belong to the verifier. The inspection gate belongs to you. Every gate must pass on the same revision. To report a gate, fire its instrument; without one, fire the verification command. The moon moves outward as gates are promoted; every gate must still pass on one revision. Build the whole feature first, measure once, then iterate only on failures. Do not invent extra cosmetic gates. Do not polish details that cannot change these results.
+Gates come from the mission file and grow through discovery. Measurement gates belong to the verifier. The inspection gate belongs to you. Every gate must pass on the same revision. To report a gate, fire its instrument; without one, fire the verification command. An instrument with `{rev}` placeholders counts as fired in its expanded form. The moon moves outward as gates are promoted; every gate must still pass on one revision. Build the whole feature first, measure once, then iterate only on failures. Do not invent extra cosmetic gates. Do not polish details that cannot change these results.
 
 Option B's gates, as the worked example:
 

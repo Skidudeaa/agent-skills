@@ -394,7 +394,15 @@ class RelayCycleTests(unittest.TestCase):
         self.assertIn("Newest user instruction", out)
         self.assertIn("Keep the header bar unchanged", out)
         self.assertIn("Open external blockers: Live Census is down", out)
-        self.ws.relay("event", "--kind", "unblock", "--text", "Live Census is down for maintenance")
+        # an unblock that names no open blocker is refused, not silently recorded
+        code, _, err = self.ws.relay("event", "--kind", "unblock", "--text", "Census is back")
+        self.assertEqual(1, code)
+        self.assertIn("no open blocker has that exact text", err)
+        self.assertIn("  - Live Census is down for maintenance", err)
+        code, out, _ = self.ws.relay("status")
+        self.assertIn("blockers:", out)
+        code, _, _ = self.ws.relay("event", "--kind", "unblock", "--text", "Live Census is down for maintenance")
+        self.assertEqual(0, code)
         code, out, _ = self.ws.relay("status")
         self.assertNotIn("blockers:", out)
 
@@ -937,6 +945,27 @@ class FileTests(unittest.TestCase):
         entry = json.loads((self.ws.root / ".orchestration/option-b/relay.jsonl").read_text().splitlines()[-1])
         self.assertEqual(0, entry["commands"][0]["exit"])
         self.assertIn("measured", entry["commands"][0]["output"])
+
+    def test_placeholder_instrument_is_recognised_when_fired_expanded(self):
+        # The live Dictum mission: verify_command carries {rev}/{manifest}; the fired command is the expanded form.
+        mission_path = self.ws.root / ".orchestration/option-b/mission.json"
+        mission = json.loads(mission_path.read_text())
+        mission["verify_command"] = "./verify/run.sh --rev {rev} --manifest {manifest} --out verify/out/{rev}"
+        mission_path.write_text(json.dumps(mission))
+        rev_dash = self.rev.replace(":", "-")
+        expanded = (f"./verify/run.sh --rev {rev_dash} --manifest {self.ws.root.resolve()}/.orchestration/option-b/manifests/{rev_dash}.json "
+                    f"--out verify/out/{rev_dash}")
+        path = self.results(True)
+        code, out, err = self.ws.relay("file", "--results", path, "--exit", "0")
+        self.assertEqual(0, code, err)
+        self.assertIn("ACCEPTED: cycle 2 verifier -> final", out)
+        entry = json.loads((self.ws.root / ".orchestration/option-b/relay.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(expanded, entry["commands"][0]["cmd"])
+        # a command with braces that are not placeholders is compared as written
+        mission["verify_command"] = "sh -c 'echo ${REV}'"
+        mission_path.write_text(json.dumps(mission))
+        code, _, err = self.ws.handoff(self.ws.designer(gates={"checks-clean": "pass"}, commands=[{"cmd": "sh -c 'echo ${REV}'", "exit": 0, "output": "ok"}]))
+        self.assertEqual(0, code, err)
 
     def test_late_results_file_as_a_measurement(self):
         path = self.results(True)

@@ -263,6 +263,20 @@ class Relay:
         gate = next((g for g in self.mission["gates"] if g["id"] == gate_id), None)
         return (gate or {}).get("instrument") or self.mission.get("verify_command") or None
 
+    def instrument_fill(self, revision: str) -> dict[str, str]:
+        """Placeholder values an instrument takes for one revision: {rev} path-safe id, {revision}, {manifest}, {out}."""
+        rev = revision.replace(":", "-")
+        return {"rev": rev, "revision": revision, "manifest": str(self.dir / "manifests" / f"{rev}.json"), "out": str(self.dir / "filed" / rev)}
+
+    def expand(self, command: str, revision: str) -> str:
+        """The instrument as it is actually fired for `revision`; a command with no placeholders is returned unchanged."""
+        try:
+            return command.format(**self.instrument_fill(revision))
+        except (KeyError, IndexError, ValueError):
+            # WHY: braces that are not placeholders (shell `${X}`, inline JSON) make format() raise; such a
+            # command is compared as written.
+            return command
+
     def discoveries(self) -> dict[str, dict[str, Any]]:
         """Every thrown discovery with its status and each role's latest run of its instrument, derived from the ledger."""
         found: dict[str, dict[str, Any]] = {}
@@ -715,7 +729,8 @@ class Relay:
                     reasons.append(f"gate {gate} is the orchestrator's independent inspection; the designer leaves it untested")
                     gates[gate] = "untested"
         # A reported gate is bound to the measurement that produced it: its instrument (or the mission's
-        # verification command) must appear in this handoff's commands. A release needs every one at exit 0.
+        # verification command) must appear in this handoff's commands, as written or as expanded for this
+        # revision ({rev}, {manifest}, {out}). A release needs every one at exit 0.
         for gate_id in measurement:
             state = gates[gate_id]
             inst = self.gate_instrument(gate_id)
@@ -723,7 +738,8 @@ class Relay:
                 continue
             if sender == "designer" and state != "pass":
                 continue
-            fired = next((c for c in reversed(commands) if inst in c["cmd"]), None)
+            forms = {inst, self.expand(inst, claimed)} if isinstance(claimed, str) else {inst}
+            fired = next((c for c in reversed(commands) if any(form in c["cmd"] for form in forms)), None)
             if fired is None:
                 reasons.append(f"gate {gate_id} has instrument `{inst}`; fire it to report the gate")
             elif sender == "designer" and fired["exit"] != 0:
@@ -1566,10 +1582,9 @@ def cmd_file(args: argparse.Namespace) -> int:
     assigned = relay.assigned_revision()
     if assigned is None:
         raise RelayError("no designer revision has been assigned to the verifier yet")
-    manifest_rel = f"manifests/{assigned.replace(':', '-')}.json"
-    fill = {"rev": assigned.replace(":", "-"), "revision": assigned, "manifest": str(relay.dir / manifest_rel), "out": str(relay.dir / "filed" / assigned.replace(":", "-"))}
-    command = command.format(**fill)
-    args.results = args.results.format(**fill)
+    fill = relay.instrument_fill(assigned)
+    command = relay.expand(command, assigned)
+    args.results = relay.expand(args.results, assigned)
     if args.exec:
         env = {**os.environ, "RELAY_REVISION": assigned, "RELAY_MANIFEST": fill["manifest"], "RELAY_OUT": fill["out"], "RELAY_WORKSPACE": str(relay.workspace)}
         Path(fill["out"]).mkdir(parents=True, exist_ok=True)
@@ -1631,6 +1646,10 @@ def cmd_event(args: argparse.Namespace) -> int:
     text = args.text.strip()
     if not text:
         raise RelayError("--text must not be empty")
+    if args.kind == "unblock" and text not in relay.open_blockers():
+        # WHY: an unblock clears a blocker only by its exact text; a silent no-op left a lifted blocker open on the live ledger.
+        listed = "\n".join(f"  - {b}" for b in relay.open_blockers()) or "  (none)"
+        raise RelayError(f"no open blocker has that exact text; open blockers:\n{listed}")
     current = relay.last_from("designer")
     relay.append(
         {
