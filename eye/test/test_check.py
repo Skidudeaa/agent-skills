@@ -194,7 +194,7 @@ class Redirect(BaseHTTPRequestHandler):
         if self.path == "/app":
             self.send_response(302); self.send_header("Location", "/login"); self.end_headers(); return
         if self.path.startswith("/strip"):  # an app that tidies its own query string, as admit-meds does with ?demo=1
-            body = b"<!doctype html><body style='background:#111;color:#eee'><main id=m><h1>Meds</h1></main><script>history.replaceState(null,'','/strip')</script></body>"
+            body = b"<!doctype html><body style='background:#111;color:#eee'><main id=m><h1>Meds</h1></main><div id=blank style='width:200px;height:40px;background:#333'></div><script>history.replaceState(null,'','/strip')</script></body>"
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         body = b"<!doctype html><body style='background:#111;color:#eee'><form id=login><h1>Sign in</h1><input placeholder=user></form></body>"
         self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -205,6 +205,12 @@ run, r = check(f"http://127.0.0.1:{rs.server_port}/app", "--focus", "body")
 ok("a redirect to a login page is the first alarm", r and r["alarms"] and r["alarms"][0].startswith("Redirected"), r and r["alarms"])
 run, r = check(f"http://127.0.0.1:{rs.server_port}/strip?demo=1", "--focus", "#m")
 ok("an app rewriting its own query string is not a redirect", r and not any(a.startswith("Redirected") for a in r["alarms"]), r and r["alarms"])
+run, r = check(f"http://127.0.0.1:{rs.server_port}/strip", "--ref", f"http://127.0.0.1:{rs.server_port}/app", "--focus", "body")
+ok("a --ref that lands on a login page is an alarm too", r and any(a.startswith("--ref Redirected") for a in r["alarms"]), r and r["alarms"])
+run, r2 = check(f"http://127.0.0.1:{rs.server_port}/strip", "--focus", "#blank")
+ok("a focused element showing nothing is still an alarm", any("no visible text" in a for a in r2["alarms"]), r2["alarms"])
+run, r2 = check(APP / "turn2.html", "--focus", ".filter-bar input")
+ok("a field labelled only by its placeholder is not 'no text'", not r2["alarms"] and r2["context"]["seen"]["focus_text"] == "Filter by bed or problem", (r2["alarms"], r2["context"]["seen"]))
 ok("eye_out ignores itself in any repo", (Path(r["proof"]["html"]).parent.parent / ".gitignore").read_text().strip() == "*")
 rs.shutdown()
 

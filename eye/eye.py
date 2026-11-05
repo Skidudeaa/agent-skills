@@ -1459,7 +1459,10 @@ def open_page(context, url, args, height, shot_path, PlaywrightError):
         seen = {"final_url": page.url, "title": page.title(), "matches": None, "focus_text": None}
         if args.focus:
             seen["matches"] = page.locator(args.focus).count()
-            seen["focus_text"] = " ".join(page.locator(args.focus).first.inner_text(timeout=5000).split())[:240]
+            # A field shows its value or placeholder, an image its alt: innerText alone calls a labelled search box "no text".
+            shown = page.locator(args.focus).first.evaluate(
+                "el => el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.alt || el.title || ''", timeout=5000)
+            seen["focus_text"] = " ".join(shown.split())[:240]
         survey["seen"] = seen
     except PlaywrightError as err:
         raise Unreadable(f"could not read {url}: {str(err).splitlines()[0]}")
@@ -1648,7 +1651,7 @@ def run_check(args):
     steps = ([f"waited for {args.wait_for}"] if args.wait_for else []) + [f"clicked {c}" for c in args.click or []] \
         + ([f"hovered {args.hover}"] if args.hover else []) + (["dark mode"] if args.dark else []) \
         + (["logged in via --storage-state"] if args.storage_state else [])
-    report["context"] = {"seen": survey["seen"], "git": git_facts(root), "steps": steps, "host": socket_host(),
+    report["context"] = {"seen": survey["seen"], "ref_seen": ref_survey["seen"] if ref_survey else None, "git": git_facts(root), "steps": steps, "host": socket_host(),
                          "cwd": os.getcwd(), "time": time.strftime("%Y-%m-%d %H:%M:%S")}
     focus_px = px_rect(tuple(survey["focusBox"]), scale, arr.shape) if args.focus else None
     proof_dir, entry = write_proof(out, report, shot, clean, tagged, before, nodes, crop_box, focus_px, scale)
@@ -1777,10 +1780,14 @@ def context_alarms(report):
     seen, alarms = report["context"]["seen"], []
     # Host and path only: apps rewrite their own query and hash (history.replaceState), a redirect changes the page.
     where = lambda u: urllib.parse.urlsplit(u)[:3]
-    if where(seen["final_url"]) != where(report["url"]):
-        alarms.append(f"Redirected: asked for {report['url']}, rendered {seen['final_url']}.")
-    if seen["matches"] and seen["matches"] > 1:
-        alarms.append(f"--focus {report['focus']} matched {seen['matches']} elements; only the first was checked.")
+    # The --ref page is the baseline: if it is a login wall or the wrong element, every comparison is against it.
+    for label, asked, page in (("", report["url"], seen), ("--ref ", report["ref"], report["context"]["ref_seen"])):
+        if not page:
+            continue
+        if where(page["final_url"]) != where(asked):
+            alarms.append(f"{label}Redirected: asked for {asked}, rendered {page['final_url']}.")
+        if page["matches"] and page["matches"] > 1:
+            alarms.append(f"{label}--focus {report['focus']} matched {page['matches']} elements; only the first was checked.")
     if report["focus"] and not seen["focus_text"]:
         alarms.append("The focused element has no visible text. Confirm it is the area you meant.")
     git = report["context"]["git"]

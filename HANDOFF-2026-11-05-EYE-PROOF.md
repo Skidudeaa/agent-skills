@@ -38,8 +38,8 @@ looking at the wrong fucking thing." Plus his DESIGN AGENT rubric (now `eye/DESI
    (sync.sh-style `git add -A` included). agent-skills' root `.gitignore` also lists `eye_out/`.
 
 ## Evidence
-- Tests: `cd ~/agent-skills/eye/test && python3 test_check.py && python3 test_eye.py` → 79/79 and 53/53 on the
-  Mac 2026-11-05 (17 new in test_check, incl. replaceState-is-not-a-redirect and eye_out self-ignore; proof files, per-flag element crops, feed copy, context facts,
+- Tests: `cd ~/agent-skills/eye/test && python3 test_check.py && python3 test_eye.py` → 82/82 and 53/53 on the
+  Mac 2026-11-05 (20 new in test_check, incl. replaceState-is-not-a-redirect, eye_out self-ignore, --ref redirect alarm, placeholder-labelled focus; proof files, per-flag element crops, feed copy, context facts,
   multi-match alarm, redirect-to-login alarm, serve feed/index/proof/live-link, design bar sent, model
   findings in proof, over-limit flags listed).
 - Live runs, droplet, harness rendering /root/somaNotes working tree (feat/deploy-separation, HEAD moved during
@@ -120,7 +120,8 @@ Walk: kernel FAIL proof (alarms → where it looked → decided rows) → ladder
 - Baselines are keyed by url, --ref, focus, viewport, scale, click, hover, dark AND live under `<out>/runs`: a new
   `--out` or any changed option starts with none. With uncommitted UI files in /root/somaNotes (another session)
   no baseline is recorded: you get the "no baseline" ALARM and every FAIL counts.
-- Alarms inspect only the checked page, not `--ref`: a `--ref` that redirects or matches the wrong element is
-  silent (the 1920 PASS depends on 8791 being the kernel page). Add to the blind-spot question.
+- Code soak (after cold-read): alarms now also inspect the `--ref` page (redirect, multi-match) — it was a live
+  false PASS; and focus text falls back to value/placeholder/aria-label/alt, so a labelled search field no longer
+  raises "no visible text".
 - Very tall pages make `proof.png` long (phone: 1400x2710); proof.html is the readable form.
 - Proofs keep screenshots: synthetic/de-identified data only, never somacura.icu.
