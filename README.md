@@ -15,6 +15,7 @@ machine reaches every agent on every machine after a sync.
 | `no-mud` | UI quality bar and required proof. | Ready |
 | `eye` | UI vision specialist tied to rendered pixels. `eye.py check URL --focus SEL` audits one area of a live page against the no-mud bar (10 dE surfaces, warm-wash tint) and against the last clean-tree render or an explicit `--ref` (text dimmer than before fails; committed debt is inherited, not blocking). `measure --crop` applies the same surface, wash and dimmer rules to screenshots. `eye gate` blocks "done" while UI files are unchecked or failing; human waivers in `.eye-allow`. `measure`/`review`/`ab` cover screenshots. Runs via `uv run --script`; needs `uvx playwright@1.58.0 install chromium`. | Ready |
 | `relay` | Artifact-relay orchestrator: drives a feature to verified completion through a designer/verifier handoff ledger that `relay/scripts/relay.py` enforces. | Ready |
+| `moonshot` | Moonshot Charter: one structural bet, a pre-registered proof of mechanism run against the current system, an isolated prototype, a bypass, and a credible simple fix; architecture only if the predicted difference survives. | Ready |
 | `phind-ui` | Dark Roast stack scaffolding for AI-assistant and operational web UI (vendor tarballs, adoption scripts). Pairs with `no-mud`. | Ready |
 | `phind-ux` | Design system and interaction grammar salvaged from the Phind VS Code extension. | Ready |
 | `residual-investigator` | Manual investigation doctrine and evidence compiler for omission and lifecycle bugs. | Ready |
