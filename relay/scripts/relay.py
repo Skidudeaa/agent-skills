@@ -448,6 +448,43 @@ class Relay:
                         found.add(rel)
         return sorted(found)
 
+    def wasted_selfchecks(self, commands: list[dict[str, Any]], manifest_path: Path | None) -> list[str]:
+        """Designer self-check commands already recorded at exit 0 whose named directories hold no file changed since.
+
+        The command's own path tokens (workspace-relative) are the only dependency signal; a command naming
+        no implementation directory is left alone.
+        """
+        if manifest_path is None or not manifest_path.is_file():
+            return []
+        current = {f["path"]: f["sha256"] for f in json.loads(manifest_path.read_text(encoding="utf-8"))["files"]}
+        prefix = str(self.workspace) + "/"
+        reasons: list[str] = []
+        for cmd in commands:
+            if cmd["exit"] != 0:
+                continue
+            prior = next((e for e in reversed(self.handoffs()) if e["from"] == "designer"
+                          and any(pc["cmd"] == cmd["cmd"] and pc["exit"] == 0 for pc in e["commands"])), None)
+            if prior is None or not prior.get("manifest") or not (self.dir / prior["manifest"]).is_file():
+                continue
+            before = {f["path"]: f["sha256"] for f in json.loads((self.dir / prior["manifest"]).read_text(encoding="utf-8"))["files"]}
+            changed = {p for p in set(before) | set(current) if before.get(p) != current.get(p)}
+            if not changed:
+                continue
+            tokens: set[str] = set()
+            for raw in re.findall(r"[\w./@-]*/[\w./@-]*", cmd["cmd"]):
+                real = os.path.realpath(raw) if raw.startswith("/") else raw
+                if real.startswith(prefix):
+                    tokens.add(real[len(prefix):].strip("/"))
+                elif raw and not raw.startswith(("/", ".", "~")):
+                    tokens.add(raw.strip("/"))
+            dirs = {t for t in tokens if any(f == t or f.startswith(t + "/") for f in set(before) | set(current))}
+            if dirs and not any(f == d or f.startswith(d + "/") for f in changed for d in dirs):
+                reasons.append(
+                    f"self-check `{cmd['cmd']}` already passed at cycle {prior['cycle']} and nothing under {', '.join(sorted(dirs))} changed since; "
+                    f"drop it, the cheapest command that proves this increment is enough"
+                )
+        return reasons
+
     def compute_revision(self, extra_files: list[str]) -> tuple[str, Path]:
         declared = set(self.designer_files()) | {norm(f) for f in extra_files}
         # Missions created before manifest_scope existed keep the declared-files manifest so
@@ -772,6 +809,7 @@ class Relay:
             if observed and isinstance(revision, str) and revision and revision != observed:
                 reasons.append(f"revision mismatch: claimed {revision}, observed {observed}")
             revision = observed
+            reasons.extend(self.wasted_selfchecks(commands, manifest_path))
             previous = self.last_from("designer")
             if previous and observed and previous["revision"] == observed:
                 reasons.append(
@@ -985,6 +1023,17 @@ class Relay:
         if recipient == "verifier":
             if current is None:
                 raise RelayError("no designer revision to verify yet")
+            filed = self.inbox_dir / f"{self.cycle() + 1}-verifier.json"
+            if filed.is_file():
+                try:
+                    self.validate_handoff(json.loads(filed.read_text(encoding="utf-8")))
+                    why = ["(it validates now; submit it as is)"]
+                except (Rejected, RelayError, json.JSONDecodeError) as error:
+                    why = getattr(error, "reasons", [str(error)])
+                out.append(f"A harness result is already filed at {filed}. It was not accepted because:")
+                out.extend(f"  - {reason}" for reason in why)
+                out.append("Fill those fields in that file and submit it. Do not rerun the harness unless its evidence is stale.")
+                out.append("")
             out.append(f"Measure revision {current['revision']} exactly. Manifest: {self.dir / current['manifest']}" if current.get("manifest") else f"Measure revision {current['revision']} exactly.")
             out.append(f"Changed files: {', '.join(current['changed_files'])}")
             out.append("Designer self-check:")
@@ -1507,8 +1556,17 @@ def cmd_file(args: argparse.Namespace) -> int:
     command = args.command or relay.mission.get("verify_command")
     if not command:
         raise RelayError("no command: pass --command or set the mission verify_command")
+    assigned = relay.assigned_revision()
+    if assigned is None:
+        raise RelayError("no designer revision has been assigned to the verifier yet")
+    manifest_rel = f"manifests/{assigned.replace(':', '-')}.json"
+    fill = {"rev": assigned.replace(":", "-"), "revision": assigned, "manifest": str(relay.dir / manifest_rel), "out": str(relay.dir / "filed" / assigned.replace(":", "-"))}
+    command = command.format(**fill)
+    args.results = args.results.format(**fill)
     if args.exec:
-        proc = subprocess.run(command, shell=True, cwd=relay.workspace, capture_output=True, text=True, check=False)
+        env = {**os.environ, "RELAY_REVISION": assigned, "RELAY_MANIFEST": fill["manifest"], "RELAY_OUT": fill["out"], "RELAY_WORKSPACE": str(relay.workspace)}
+        Path(fill["out"]).mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(command, shell=True, cwd=relay.workspace, capture_output=True, text=True, check=False, env=env)
         exit_code, output = proc.returncode, tail((proc.stdout or "") + (proc.stderr or ""))
     elif args.exit is None:
         raise RelayError("pass --exit N (the harness's exit code) or --exec to run the command here")
@@ -1525,6 +1583,14 @@ def cmd_file(args: argparse.Namespace) -> int:
     relay.inbox_dir.mkdir(parents=True, exist_ok=True)
     inbox = relay.inbox_dir / f"{relay.cycle() + 1}-verifier.json"
     inbox.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    measurement = relay.gate_ids("verifier")
+    failing = [g for g in measurement if payload["gates"][g] == "fail"]
+    untested = [g for g in measurement if payload["gates"][g] == "untested"]
+    if not failing and untested:
+        # The harness measured nothing it can act on for these gates; only the verifier can measure them or name the blocker.
+        print(f"FILED, NOT ACCEPTED: {inbox}", file=sys.stderr)
+        print(f"The harness left {', '.join(untested)} untested; the verifier measures them or records the blocker, then submits the file.", file=sys.stderr)
+        return 2
     try:
         entry = relay.validate_handoff(payload)
     except Rejected as rejection:

@@ -927,5 +927,75 @@ class FileTests(unittest.TestCase):
         self.assertIn(f"RECORDED: measurement of superseded revision {self.rev}", out)
 
 
+class SelfCheckBoundTests(unittest.TestCase):
+    """A self-check that already passed, naming only directories nothing changed in, is wasted and rejected."""
+
+    def test_repeated_suite_on_untouched_directory_is_rejected(self):
+        root = Path(tempfile.mkdtemp(prefix="relay-"))
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        (root / "pc").mkdir()
+        (root / "hd").mkdir()
+        (root / "pc/x.py").write_text("x = 1\n")
+        (root / "hd/y.html").write_text("<y>\n")
+        code, _, err = run("init", "-w", str(root), "--preset", "option-b", "--designer-owns", "pc/**", "hd/**",
+                           "--verifier-owns", "verify/**", "--no-exclude", "--viewport", "390x844", "--verify-command", "./verify/run.sh")
+        self.assertEqual(0, code, err)
+        suite = {"cmd": f"cd {root}/pc && .venv/bin/python -m pytest -q tests", "exit": 0, "output": "1020 passed"}
+        inbox = root / ".orchestration/option-b/inbox"
+
+        def designer(n: int, changed: list[str], commands: list[dict]) -> tuple[int, str, str]:
+            f = inbox / f"{n}.json"
+            f.write_text(json.dumps({"from": "designer", "to": "verifier", "changed_files": changed, "artifacts": changed,
+                                     "commands": commands, "gates": {}, "cause_verdict": "confirmed",
+                                     "next_action": "Measure every gate on the live page", "expected_artifact": "verify/report.md"}))
+            return run("handoff", "-w", str(root), "-i", str(f))
+
+        code, _, err = designer(1, ["pc/x.py"], [suite])
+        self.assertEqual(0, code, err)
+        (root / "hd/y.html").write_text("<y2>\n")
+        code, _, err = designer(2, ["hd/y.html"], [suite])
+        self.assertEqual(2, code)
+        self.assertIn("already passed at cycle 1 and nothing under pc changed since", err)
+        code, _, err = designer(3, ["hd/y.html"], [{"cmd": "node --check hd/y.html", "exit": 0, "output": "ok"}])
+        self.assertEqual(0, code, err)
+        (root / "pc/x.py").write_text("x = 2\n")
+        (root / "hd/y.html").write_text("<y3>\n")
+        code, _, err = designer(4, ["pc/x.py", "hd/y.html"], [suite])
+        self.assertEqual(0, code, err)
+
+
+class FiledResultPacketTests(unittest.TestCase):
+    def test_verifier_packet_points_at_the_filed_result(self):
+        ws = Workspace()
+        self.addCleanup(ws.cleanup)
+        code, out, err = ws.handoff(ws.designer())
+        self.assertEqual(0, code, err)
+        rev = re.search(r"revision (\S+)", out).group(1)
+        shots = [ws.write(f"verify/out/s{i}.png", f"png{i}") for i in range(2)]
+        gates = [{"gate": g, "passed": g != "checks-clean", "evidence": shots if g == "legible-at-viewports" else []}
+                 for g in ["lifted-brown-rows", "live-real-data", "interactions-intact", "legible-at-viewports", "checks-clean"]]
+        results = ws.write("verify/out/results.json", json.dumps({"revision": rev, "gates": gates}))
+        code, _, err = ws.relay("file", "--results", results, "--exit", "1")
+        self.assertEqual(2, code)
+        code, out, _ = ws.relay("packet", "--to", "verifier")
+        self.assertIn("A harness result is already filed at", out)
+        self.assertIn("a failing measurement names its cause", out)
+        self.assertIn("Do not rerun the harness unless its evidence is stale.", out)
+
+    def test_exec_substitutes_the_assigned_revision(self):
+        ws = Workspace()
+        self.addCleanup(ws.cleanup)
+        code, out, err = ws.handoff(ws.designer())
+        self.assertEqual(0, code, err)
+        rev = re.search(r"revision (\S+)", out).group(1)
+        ws.write("verify/run.sh", "#!/bin/sh\nmkdir -p verify/out/$1 && printf '{\"gates\": {}}' > verify/out/$1/results.json && echo rev=$RELAY_REVISION\n")
+        (ws.root / "verify/run.sh").chmod(0o755)
+        code, out, err = ws.relay("file", "--exec", "--command", "./verify/run.sh {rev}", "--results", "verify/out/{rev}/results.json")
+        self.assertEqual(2, code, err)  # every gate untested: filed, waits for judgment
+        filed = json.loads((ws.root / ".orchestration/option-b/inbox/2-verifier.json").read_text())
+        self.assertEqual(f"./verify/run.sh {rev.replace(':', '-')}", filed["commands"][0]["cmd"])
+        self.assertIn(f"rev={rev}", filed["commands"][0]["output"])
+
+
 if __name__ == "__main__":
     unittest.main()

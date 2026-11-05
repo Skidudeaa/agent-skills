@@ -88,12 +88,17 @@ Rules the tool enforces on every handoff:
 
 ## Relay protocol
 
-Every step is the same four moves:
+The designer is messaged; the harness is run. The verifier agent is summoned only for judgment.
 
-1. `relay packet` prints the message for the next recipient. Send it verbatim with SendMessage.
-2. The collaborator writes its handoff JSON to the inbox path the packet names and replies with that path. A reply carrying one fenced json block is the fallback; save it to that path yourself.
-3. `relay handoff -i <that file>`. On ACCEPTED, return to move 1 for the new recipient. On REJECTED, send the printed reasons back to the same collaborator as the corrective request. Do not route onward.
-4. `relay report` after every accepted entry.
+1. `relay packet --to designer` prints the designer's message. Send it verbatim with SendMessage.
+2. The designer writes its handoff JSON to the inbox path the packet names and replies with that path. A reply carrying one fenced json block is the fallback; save it to that path yourself.
+3. `relay handoff -i <that file>`. On REJECTED, send the printed reasons back to the designer. Do not route onward.
+4. On ACCEPTED, run the harness yourself: `relay file --exec --command "<harness> {rev} {manifest}" --results "<path>/{rev}/results.json"`. The placeholders carry the assigned revision; the process also sees `RELAY_REVISION`, `RELAY_MANIFEST`, `RELAY_OUT`.
+5. ACCEPTED to final means every gate passed: `relay inspect`, then `relay deliver`.
+6. FILED, NOT ACCEPTED means the harness result needs judgment. `relay packet --to verifier` names the filed file and the missing fields. Send it; the verifier fills them, may add discoveries, and submits the file with `relay handoff -i`.
+7. A verifier handoff to the designer returns to move 1. `relay report` after every accepted entry.
+
+A designer self-check that already passed, naming only directories nothing changed in since, is rejected as wasted.
 
 ### Designer step
 
@@ -165,7 +170,7 @@ A mission file is JSON with `mission`, `goal`, `summary`, `designer.owns`, `veri
 | `relay revision` | print the observed revision and write its manifest |
 | `relay handoff -i FILE` | validate and append a collaborator handoff; a superseded revision is recorded as a measurement; exit 2 rejects |
 | `relay packet [--to ROLE]` | print the message for the next recipient |
-| `relay file --results F --exit N` | file a harness result as the verifier handoff; `--exec` runs the command first |
+| `relay file --results F --exit N` | file a harness result as the verifier handoff; `--exec` runs the command first; `{rev}` `{manifest}` `{out}` substituted |
 | `relay inspect -i FILE` | record your independent inspection |
 | `relay event --kind K --text T` | record mission-change, blocker, or unblock |
 | `relay gate` | `--promote ID`, `--reject ID --text R`, or `--instrument GATE --cmd C` |
