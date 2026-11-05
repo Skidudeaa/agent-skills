@@ -34,10 +34,12 @@ The owner does not trust a verdict he cannot see. Every check writes a proof pag
 - Put the `proof` line in your reply after every check, verbatim. It is a live link when `eye serve` runs on that machine, otherwise a local `proof.html`.
 - `eye_out/proof/proof.png` is one image of banner + where it looked + tagged crop. Open it yourself before you report.
 
-Live feed, once per machine. It binds to the Tailscale address, so screenshots stay on the tailnet:
+Live feed, once per machine, only when the owner wants it: it shows every agent's screenshots to the tailnet,
+no auth. It runs until stopped, so start it in the background and read its first line:
 
 ```bash
-~/.agents/skills/eye/eye.py serve        # prints http://<tailscale-ip>:7788/ ; leave it open on a second screen
+setsid nohup ~/.agents/skills/eye/eye.py serve --host "$(tailscale ip -4 | head -1)" > /tmp/eye-serve.log 2>&1 < /dev/null &
+sleep 4; cat /tmp/eye-serve.log           # "eye feed  http://<tailscale-ip>:7788/" ; a 127.0.0.1 URL is unreachable from his iPad
 ```
 
 Every check on that machine shows up there within two seconds, newest first, with alarms in red. Proofs live in `~/.eye/feed` (last 300; `EYE_FEED` moves it). Render only synthetic or de-identified data: the feed keeps screenshots.

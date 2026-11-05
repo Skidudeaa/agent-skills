@@ -193,6 +193,9 @@ class Redirect(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/app":
             self.send_response(302); self.send_header("Location", "/login"); self.end_headers(); return
+        if self.path.startswith("/strip"):  # an app that tidies its own query string, as admit-meds does with ?demo=1
+            body = b"<!doctype html><body style='background:#111;color:#eee'><main id=m><h1>Meds</h1></main><script>history.replaceState(null,'','/strip')</script></body>"
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         body = b"<!doctype html><body style='background:#111;color:#eee'><form id=login><h1>Sign in</h1><input placeholder=user></form></body>"
         self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
@@ -200,6 +203,9 @@ rs = HTTPServer(("127.0.0.1", 0), Redirect)
 threading.Thread(target=rs.serve_forever, daemon=True).start()
 run, r = check(f"http://127.0.0.1:{rs.server_port}/app", "--focus", "body")
 ok("a redirect to a login page is the first alarm", r and r["alarms"] and r["alarms"][0].startswith("Redirected"), r and r["alarms"])
+run, r = check(f"http://127.0.0.1:{rs.server_port}/strip?demo=1", "--focus", "#m")
+ok("an app rewriting its own query string is not a redirect", r and not any(a.startswith("Redirected") for a in r["alarms"]), r and r["alarms"])
+ok("eye_out ignores itself in any repo", (Path(r["proof"]["html"]).parent.parent / ".gitignore").read_text().strip() == "*")
 rs.shutdown()
 
 port = (lambda sk: (sk.bind(("127.0.0.1", 0)), sk.getsockname()[1], sk.close())[1])(__import__("socket").socket())
@@ -209,7 +215,7 @@ import urllib.request
 feed = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/feed.json", timeout=5).read())
 index = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
 ok("eye serve lists every check, newest first, with verdict and alarms",
-   len(feed) >= 3 and feed[0]["id"] > feed[-1]["id"] and "Redirected" in " ".join(feed[0]["alarms"]), [(i["id"], i["verdict"]) for i in feed][:4])
+   len(feed) >= 3 and feed[0]["id"] > feed[-1]["id"] and any("Redirected" in " ".join(i["alarms"]) for i in feed), [(i["id"], i["verdict"]) for i in feed][:4])
 ok("eye serve page polls the feed", "feed.json" in index and "Follow latest" in index, index[:200])
 proof_page = urllib.request.urlopen(f"http://127.0.0.1:{port}/{feed[0]['id']}/proof.html", timeout=5).read().decode()
 ok("eye serve serves each proof", "Where it looked" in proof_page, proof_page[:200])

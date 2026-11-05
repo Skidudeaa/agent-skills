@@ -1,9 +1,10 @@
 # HANDOFF 2026-11-05 — EYE shows what it saw (proof pages + live feed)
 
-Cold-read: 2026-11-05, sonnet, 28 claims checked (3 wrong), 6 harmful, full — all fixed below; round 2 pending.
+Cold-read: 2026-11-05, sonnet, 30 claims checked (3 wrong), 2 harmful, diff cde3183 — fixed in the next commit; stop rule hit (2 rounds), no round 3.
+(round 1: 28 claims, 3 wrong, 6 harmful, full — fixed in cde3183)
 
 Status: built, tested, NOT yet judged by Amo. Next session opens with the presentation below and his verdict.
-Nothing is running: the feed server and both harness servers were stopped at session end.
+Nothing was running at session end. Re-check: `ssh digitalocean 'ss -ltnp | grep -E ":(7788|8791|8792) " || echo none'`
 
 ## The ask (Amo, 2026-11-05, gist)
 "It needs to be able to show me what it's seeing or what it's deciding on ... present it during the session
@@ -31,12 +32,14 @@ looking at the wrong fucking thing." Plus his DESIGN AGENT rubric (now `eye/DESI
 4. `--review` prompts carry `DESIGN_AGENT.md` as "OWNER'S DESIGN BAR".
 5. SKILL.md: agents paste the `proof` line after every check and resolve ALARMs before reading FAILs.
 6. `no-mud/fixtures/admit-meds/serve_live.py`: synthetic admit-meds harness (real router/template/static from
-   the droplet's /root/somaNotes working tree, mock Jev, falsifier med list; only ENABLE_OI_DEPTH_LADDER can be on).
-7. Repo-root `.gitignore` now has `eye_out/` (sync.sh does `git add -A`; screenshots must never be pushed).
+   the droplet's /root/somaNotes working tree, mock Jev, falsifier med list). `ladder` mode: only
+   ENABLE_OI_DEPTH_LADDER on; no argument: the falsifier's own feature_enabled (all off) = kernel.
+7. `eye_out/` (or any `--out`) now writes its own `.gitignore` containing `*`, so screenshots are ignored in ANY repo
+   (sync.sh-style `git add -A` included). agent-skills' root `.gitignore` also lists `eye_out/`.
 
 ## Evidence
-- Tests: `cd ~/agent-skills/eye/test && python3 test_check.py && python3 test_eye.py` → 77/77 and 53/53 on the
-  Mac 2026-11-05 (15 new in test_check: proof files, per-flag element crops, feed copy, context facts,
+- Tests: `cd ~/agent-skills/eye/test && python3 test_check.py && python3 test_eye.py` → 79/79 and 53/53 on the
+  Mac 2026-11-05 (17 new in test_check, incl. replaceState-is-not-a-redirect and eye_out self-ignore; proof files, per-flag element crops, feed copy, context facts,
   multi-match alarm, redirect-to-login alarm, serve feed/index/proof/live-link, design bar sent, model
   findings in proof, over-limit flags listed).
 - Live runs, droplet, harness rendering /root/somaNotes working tree (feat/deploy-separation, HEAD moved during
@@ -78,11 +81,14 @@ ssh digitalocean 'cd ~/.eye/feed && rm -rf 20261105-105825-161-5369 20261105-105
 ssh digitalocean 'tailscale ip -4; ss -ltnp | grep 7788 || echo 7788-free'
 ssh -f digitalocean 'setsid nohup timeout 14400 /root/agent-skills/eye/eye.py serve --host 100.84.74.15 >/tmp/eye-serve.log 2>&1 </dev/null &'
 ssh digitalocean 'sleep 4; cat /tmp/eye-serve.log ~/.eye/serve.json'   # must print "eye feed  http://100.84.74.15:7788/"
-# 4. open http://100.84.74.15:7788/ ; click "Follow latest" off, then click the 110921 kernel card
+# 4. open http://100.84.74.15:7788/#20261105-110921-957-8837  (direct link pins the kernel proof; cards show no ids)
 # 5. live demo: harness + one check landing in the feed
+#    (step 5 needs 8792 FREE first: an old harness there would be checked instead, silently)
+ssh digitalocean 'ss -ltn | grep -q ":8792 " && echo "8792 BUSY: run step 6 first"; true'
 ssh -f digitalocean 'mkdir -p /root/scratch/eye-demo && cd /root/scratch/eye-demo && setsid nohup timeout 3600 /root/somaNotes/.venv/bin/python /root/agent-skills/no-mud/fixtures/admit-meds/serve_live.py 8792 ladder >harness.log 2>&1 </dev/null &'
-ssh digitalocean 'sleep 6; ss -ltn | grep -q ":8792 " || tail /root/scratch/eye-demo/harness.log; cd /root/somaNotes && EYE_UI="static/*,templates/*" /root/agent-skills/eye/eye.py check "http://127.0.0.1:8792/admit-meds?demo=1" --focus .panel.review --wait-for "#am-meds [data-kind=med]" --viewport 960x900 --out /root/scratch/eye-demo/out | head -6'
-# 6. stop: ssh digitalocean 'kill $(ss -ltnp | grep ":8792 " | grep -o "pid=[0-9]*" | cut -d= -f2); kill $(python3 -c "import json;print(json.load(open(\"/root/.eye/serve.json\"))[\"pid\"])")'
+ssh digitalocean 'sleep 6; ss -ltn | grep -q ":8792 " || tail /root/scratch/eye-demo/harness.log; cd /root/somaNotes && EYE_UI="static/*,templates/*" /root/agent-skills/eye/eye.py check "http://127.0.0.1:8792/admit-meds?demo=1" --focus .panel.review --wait-for "#am-meds [data-kind=med]" --viewport 960x900 --out /root/scratch/eye-demo/out > /root/scratch/eye-demo/check.txt 2>&1; echo "exit $? (0 pass, 1 FAIL, 2 could not run)"; head -12 /root/scratch/eye-demo/check.txt'
+# 6. stop both, by port, only if the process is ours; prints what it stopped and confirms the ports are free
+ssh digitalocean 'for p in 8792 7788; do pid=$(ss -ltnp | grep ":$p " | grep -o "pid=[0-9]*" | head -1 | cut -d= -f2); if [ -n "$pid" ] && ps -o cmd= -p "$pid" | grep -qE "serve_live|eye.py serve"; then kill "$pid" && echo "stopped $p ($pid)"; fi; done; sleep 1; ss -ltn | grep -E ":(7788|8792) " || echo ports-free'
 ```
 Walk: kernel FAIL proof (alarms → where it looked → decided rows) → ladder PASS with the Before tab → 960 FAIL
 (explain: no --ref) → finding 1 chip.
@@ -98,13 +104,23 @@ Walk: kernel FAIL proof (alarms → where it looked → decided rows) → ladder
 - Add a hard host deny-list in eye (refuse somacura.icu) instead of the prose rule? Today nothing in code stops
   `eye check https://somacura.icu ... --storage-state` from writing real-patient screenshots to out/ and the feed,
   and `--review` would send them to OpenAI/Google. The harness is the PHI-free route to the same template.
-- Fix the three admit-meds findings now, with eye in the loop? (#1 is clinical meaning.)
+- Fix the three admit-meds findings now, with eye in the loop? (#1 is clinical meaning.) Not before his go AND a
+  branch decision: /root/somaNotes is on feat/deploy-separation, another session's branch (workspace rule: off the
+  default branch, stop and ask). Findings 2/3 may live in the ladder CSS he accepted (`css/oi-depth-ladder.css`)
+  or in `admit-meds.css`: locate with `grep -n "select\|times" static/css/admit-meds.css static/css/oi-depth-ladder.css`.
+  Safe shape: freeze the before page with `no-mud/fixtures/admit-meds/snapshot.py` and pass it as `--ref`; edit
+  only the named files; commit by explicit path (never `-a`/`add -A`, no stash/checkout/reset); nothing reaches a
+  physician until that commit deploys to /root/somaNotes-prod.
 
 ## Unverified / limits
 - `--review` against the real Terra/Argon APIs with the design bar: only the mock server path is tested.
 - iPad Safari rendering of the feed: rendered headless at 390px only. Tailnet ACLs for :7788 not checked.
 - serve_live.py imports `tests.playwright.admit_meds_ui_falsifier` from whatever branch /root/somaNotes has
   checked out; if that file moves, the harness breaks (step 5 prints harness.log).
-- Baselines are keyed by viewport+URL+focus: a new viewport's first clean run records itself.
+- Baselines are keyed by url, --ref, focus, viewport, scale, click, hover, dark AND live under `<out>/runs`: a new
+  `--out` or any changed option starts with none. With uncommitted UI files in /root/somaNotes (another session)
+  no baseline is recorded: you get the "no baseline" ALARM and every FAIL counts.
+- Alarms inspect only the checked page, not `--ref`: a `--ref` that redirects or matches the wrong element is
+  silent (the 1920 PASS depends on 8791 being the kernel page). Add to the blind-spot question.
 - Very tall pages make `proof.png` long (phone: 1400x2710); proof.html is the readable form.
 - Proofs keep screenshots: synthetic/de-identified data only, never somacura.icu.

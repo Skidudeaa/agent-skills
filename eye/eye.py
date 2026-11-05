@@ -1503,6 +1503,9 @@ def run_check(args):
     root = project_root()
     out = pathlib.Path(args.out) if args.out else root / "eye_out"
     (out / "runs").mkdir(parents=True, exist_ok=True)
+    # Screenshots must never ride along with a `git add -A` in whatever repo the agent ran in.
+    if not (out / ".gitignore").exists():
+        (out / ".gitignore").write_text("*\n")
     as_url = lambda v: v if re.match(r"[a-z]+://", v) else pathlib.Path(v).resolve().as_uri()
     url, ref_url = as_url(args.url), as_url(args.ref) if args.ref else None
     width, height = (int(v) for v in args.viewport.lower().split("x"))
