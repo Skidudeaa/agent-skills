@@ -1090,7 +1090,8 @@ class Relay:
             out.append("recommendation needs every gate measured on this one revision. Record actual commands, exit codes,")
             out.append("and console results. Leave the orchestrator's inspection gate untested. If any measured gate fails,")
             out.append("send one prioritized correction to the designer (to: designer). If every gate passes, send a")
-            out.append("release recommendation (to: final). Do not edit implementation files.")
+            out.append("release recommendation (to: final). Do not edit implementation files. Run the instrument in the")
+            out.append("foreground and file in the turn it exits; never end a turn with a measurement in flight.")
         else:
             verdict = self.last_from("verifier")
             if current is None:
