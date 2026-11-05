@@ -448,6 +448,25 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("## inspection", md)
         self.assertIn("cycle: 2", md)
 
+    def test_blocked_release_may_leave_the_blocked_gate_untested(self):
+        rev = self.accept(self.ws.designer())
+        gates = {g: "pass" for g in [
+            "lifted-brown-rows", "live-real-data", "interactions-intact",
+            "legible-at-viewports", "checks-clean", "repeatable-command",
+        ]}
+        gates["live-real-data"] = "untested"
+        code, _, err = self.ws.handoff(self.ws.verifier(rev, gates=gates))
+        self.assertEqual(2, code)
+        self.assertIn("no open blocker", err)
+        self.ws.relay("event", "--kind", "blocker", "--text", "No live data access")
+        code, _, err = self.ws.handoff(self.ws.verifier(rev, gates=gates))
+        self.assertEqual(0, code, err)
+        code, out, _ = self.ws.relay("deliver")
+        self.assertEqual(3, code, out)
+        self.assertIn("BLOCKED", out)
+        self.assertIn("measurement gate live-real-data: untested", out)
+        self.assertIn("No live data access", out)
+
     def test_blocker_marks_delivery_blocked(self):
         rev = self.accept(self.ws.designer())
         self.ws.relay("event", "--kind", "blocker", "--text", "No live data access")

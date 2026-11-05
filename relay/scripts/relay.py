@@ -692,8 +692,15 @@ class Relay:
             if all_pass and recipient != "final" and not superseded:
                 reasons.append("every measurement gate passed: the handoff must go to final with a release recommendation")
             if not all_pass and recipient == "final" and not superseded:
-                failing = [g for g in measurement if gates[g] != "pass"]
-                reasons.append(f"release recommendation requires every measurement gate to pass; not passing: {', '.join(failing)}")
+                failing = [g for g in measurement if gates[g] == "fail"]
+                untested = [g for g in measurement if gates[g] == "untested"]
+                if failing:
+                    reasons.append(f"release recommendation requires every measurement gate to pass; not passing: {', '.join(failing)}")
+                # WHY untested may reach final under a blocker: a gate nobody can measure (no simulator, no live
+                # data) must not strand a revision every other gate passed on; deliver reports it as BLOCKED.
+                declared = [b for b in payload.get("blockers", []) if isinstance(b, str) and b.strip()]
+                if untested and not failing and not (self.open_blockers() or declared):
+                    reasons.append(f"release recommendation leaves {', '.join(untested)} untested with no open blocker; measure it or record the blocker")
             # Screenshots prove visual gates and the release; a backend gate measured mid-relay needs none.
             viewports = self.mission["viewports"]
             measured_visual = [g for g in self.visual_gates() if gates[g] != "untested"]
