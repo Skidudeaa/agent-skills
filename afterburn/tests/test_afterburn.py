@@ -322,7 +322,26 @@ class RevertCheckTests(Base):
         miss = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", "test_nwe.py")
         self.assertEqual(miss.returncode, 2, miss.stdout + miss.stderr)
         self.assertIn("--keep test_nwe.py matches no changed path", miss.stderr)
+        miss = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "test_m.py")
+        self.assertEqual(miss.returncode, 2, miss.stdout + miss.stderr)
+        self.assertIn("path test_m.py matches no changed path", miss.stderr)
         self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+
+    def test_positional_directory_does_not_overwrite_a_kept_test(self) -> None:
+        # Source and test both edited and committed since base. `--keep pkg/test_m.py pkg` used to
+        # revert the directory whole, restoring the kept test to base: a false DOES_NOT_COVER.
+        repo = Repo(self.dir / "repo")
+        repo.write("pkg/m.py", "def f():\n    return 1\n")
+        repo.write("pkg/test_m.py", "from m import f\ndef test_f():\n    assert callable(f)\n")
+        base = repo.commit("init")
+        repo.write("pkg/m.py", "def f():\n    return 2\n")
+        repo.write("pkg/test_m.py", "from m import f\ndef test_f():\n    assert f() == 2\n")
+        repo.commit("change and its test")
+        cmd = f"cd pkg && {sys.executable} -c 'import test_m; test_m.test_f()'"
+        out = run("revert-check", "--repo", str(repo.root), "--base", base, "--test", cmd, "--keep", "pkg/test_m.py", "pkg")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("paths 1: pkg/m.py", out.stdout)
+        self.assertIn("kept in both arms 1: pkg/test_m.py", out.stdout)
 
     def test_reverted_test_file_is_flagged_on_covers_too(self) -> None:
         # The new test does not exercise the change, but the command names its file: arm B fails on
@@ -465,6 +484,8 @@ class LintTests(Base):
         self.assertViolation(landed.replace(f"@ {tip}", "@ deadbeef00"), "tip is")
         self.assertViolation(landed.replace("swing-queue @", "swing-ghost @"), "does not exist")
         self.assertViolation(landed.replace("swing 0 of 9", "swing 4 of 9"), "did not move")
+        self.assertViolation(landed.replace("swing 0 of 9", "swing 4 of 9 after the rewrite"), "did not move")
+        self.assertViolation(landed.replace("base 4 of 9 → swing 0 of 9", "base red → swing green"), "measured value in each arm")
         self.assertViolation(landed.replace("`python3 probe.py` — base 4 of 9 → swing 0 of 9", "it got better"), "both arms")
         self.assertViolation(landed.replace("- reviewer: replay after a crash mid-write — failed, the idempotency key is written first\n", ""),
                              "lacks '- reviewer")

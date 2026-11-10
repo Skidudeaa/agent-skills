@@ -589,7 +589,13 @@ def revert_check(args: argparse.Namespace) -> int:
         if not any(under(p, [k]) for p in changed):
             die(f"--keep {raw} matches no changed path, so nothing would be held for it. Changed vs base: {', '.join(changed[:12]) or 'none'}")
     kept = [p for p in dict.fromkeys(changed) if p and under(p, keep)]
-    paths = [p for p in dict.fromkeys([norm(a) for a in args.paths] or changed) if p and not under(p, keep)]
+    # Positional paths select changed FILES. Left as a directory, `pkg` is skipped by arm A's file copy
+    # and checked out whole in arm B, which restores a kept test under it to base.
+    wanted = [norm(a) for a in args.paths]
+    for w, raw in zip(wanted, args.paths):
+        if not any(under(p, [w]) for p in changed):
+            die(f"path {raw} matches no changed path, so reverting it proves nothing. Changed vs base: {', '.join(changed[:12]) or 'none'}")
+    paths = [p for p in dict.fromkeys(changed) if p and (not wanted or under(p, wanted)) and not under(p, keep)]
     if not paths:
         die("no changed paths vs base; nothing to revert")
     for p in paths + kept:
@@ -696,6 +702,13 @@ SWING_NEEDS = {
 SWING_HEAD_RE = re.compile(r"^(LANDED|DEAD|BLOCKED|PENDING|none)\b\s*[—-]\s*(\S.*)$")
 SWING_BRANCH_RE = re.compile(r"(afterburn/swing-[\w./-]*\w)\s*@\s*([0-9a-f]{7,40})\b")
 SWING_ARMS_RE = re.compile(r"\bbase\s+(\S.*?)\s*(?:→|->)\s*swing\s+(\S.*)$")
+VALUE_RE = re.compile(r"-?\d+(?:[.,]\d+)*")
+
+
+def _value(arm: str) -> float | None:
+    """The measured value of one arm: its first number. `12 (no change)` and `12` are the same value."""
+    m = VALUE_RE.search(arm)
+    return float(m.group(0).replace(",", "")) if m else None
 
 
 def lint_swing(bullets: dict[str, list[str]], inline: dict[str, str], root: Path, pre_swing: bool) -> tuple[list[str], str]:
@@ -727,8 +740,12 @@ def lint_swing(bullets: dict[str, list[str]], inline: dict[str, str], root: Path
         arms = SWING_ARMS_RE.search(number)
         if "`" not in number or not arms:
             errs.append("Swing number needs its command in backticks and both arms: `<command>` — base <n> → swing <n>")
-        elif verdict == "LANDED" and arms.group(1).strip() == arms.group(2).strip():
-            errs.append(f"Swing LANDED but the number did not move: base {arms.group(1).strip()} → swing {arms.group(2).strip()}")
+        else:
+            a, b = _value(arm_a := arms.group(1).strip()), _value(arm_b := arms.group(2).strip())
+            if a is None or b is None:
+                errs.append(f"Swing number needs a measured value in each arm, number first: base {arm_a} → swing {arm_b}")
+            elif verdict == "LANDED" and a == b:
+                errs.append(f"Swing LANDED but the measured value did not move (first number in each arm): base {arm_a} → swing {arm_b}")
     where = ""
     if fields.get("branch"):
         bm = SWING_BRANCH_RE.search(fields["branch"])

@@ -214,15 +214,23 @@ Asked for: "spice up afterburn", "reckless freedom to achieve greatness". Built 
 
 **Verified, and how**
 
-- 23 tests pass (`python3 -m unittest discover -s afterburn/tests`, Linux, Python 3.13). The cloud
+- 24 tests pass (`python3 -m unittest discover -s afterburn/tests`, Linux, Python 3.13). The cloud
   session has no macOS; the Mac run is owed.
 - The new tests fail against the 2.4.0 script: `revert-check --base 7a986a5 --keep afterburn/tests`
-  (docs kept too, so only `afterburn.py` reverts) gave COVERS: arm B ran 23 tests, 6 failed.
+  (docs kept too, so only `afterburn.py` reverts) gave COVERS: arm B ran 24 tests, 7 failed.
 - Codex review on PR #1 found that `--keep ./test_new.py` and an absolute path matched nothing, so the
   test was silently reverted (reproduced: DOES_NOT_COVER where `--keep test_new.py` gave COVERS). Fixed
   in the PR's second commit: `--keep`, positional paths and the `--link` guard are normalized to git's
   repo-relative spelling, and a `--keep` that matches no changed path exits 2. Test
   `test_keep_matches_any_spelling_of_the_path_and_refuses_a_miss` fails against the first commit.
+- Copilot review on PR #1 found two more, both reproduced and fixed in the third commit:
+  - `--keep pkg/test_m.py pkg` left the directory `pkg` in the revert list. Arm B checked it out whole
+    and restored the kept test to base (DOES_NOT_COVER where naming `pkg/m.py` gave COVERS). Positional
+    paths now select the changed files under them, and a positional path that matches no changed path
+    exits 2. This also fixes a 2.4.0 gap: arm A copied files only, so a positional directory with
+    uncommitted edits was never copied in. Test `test_positional_directory_does_not_overwrite_a_kept_test`.
+  - The LANDED check compared whole arm strings, so `base 12 → swing 12 (no change)` passed. It now
+    compares the first number in each arm and rejects an arm with no number.
 - One end-to-end walk of the documented commands in a toy repo: pre-swing lint prints PENDING; the
   closing lint fails without **Swing:**; the seed step leaves a foreign dirty file out of the swing;
   `revert-check --repo <swing worktree> --keep` gives COVERS; `git worktree remove --force` keeps the
@@ -238,7 +246,9 @@ Asked for: "spice up afterburn", "reckless freedom to achieve greatness". Built 
   file plus one untracked file. Renames, deletions and binary files are untried.
 - Codex and Gemini load this skill through the same links. Their handling of "spawn one fresh-context
   reviewer" is unknown.
-- "The number moved" is a string comparison of the two arms. `base 12 → swing 12 (no change)` passes it.
+- "The number moved" compares the first number in each arm. `base 3 of 9 → swing 3 of 4` is rejected
+  as unmoved, and a LANDED record has to lead each arm with the value that changed. The linter cannot
+  tell whether the command was run or whether the number measures the right thing.
 
 **Decisions, with what was rejected**
 
