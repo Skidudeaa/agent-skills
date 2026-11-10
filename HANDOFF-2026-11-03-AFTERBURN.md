@@ -214,10 +214,15 @@ Asked for: "spice up afterburn", "reckless freedom to achieve greatness". Built 
 
 **Verified, and how**
 
-- 22 tests pass (`python3 -m unittest discover -s afterburn/tests`, Linux, Python 3.13). The cloud
+- 23 tests pass (`python3 -m unittest discover -s afterburn/tests`, Linux, Python 3.13). The cloud
   session has no macOS; the Mac run is owed.
 - The new tests fail against the 2.4.0 script: `revert-check --base 7a986a5 --keep afterburn/tests`
-  (docs kept too, so only `afterburn.py` reverts) gave COVERS: arm B ran 22 tests, 5 failed.
+  (docs kept too, so only `afterburn.py` reverts) gave COVERS: arm B ran 23 tests, 6 failed.
+- Codex review on PR #1 found that `--keep ./test_new.py` and an absolute path matched nothing, so the
+  test was silently reverted (reproduced: DOES_NOT_COVER where `--keep test_new.py` gave COVERS). Fixed
+  in the PR's second commit: `--keep`, positional paths and the `--link` guard are normalized to git's
+  repo-relative spelling, and a `--keep` that matches no changed path exits 2. Test
+  `test_keep_matches_any_spelling_of_the_path_and_refuses_a_miss` fails against the first commit.
 - One end-to-end walk of the documented commands in a toy repo: pre-swing lint prints PENDING; the
   closing lint fails without **Swing:**; the seed step leaves a foreign dirty file out of the swing;
   `revert-check --repo <swing worktree> --keep` gives COVERS; `git worktree remove --force` keeps the

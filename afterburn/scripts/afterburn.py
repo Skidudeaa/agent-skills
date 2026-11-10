@@ -571,14 +571,29 @@ def revert_check(args: argparse.Namespace) -> int:
     def under(p: str, roots: list[str]) -> bool:
         return any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots)
 
+    def norm(p: str) -> str:
+        """The repo-relative spelling git prints: `./x`, `x/` and an absolute path under the repo all
+        become `x`. Without this a `--keep ./tests` matches nothing and the test is silently reverted."""
+        q = Path(p).expanduser()
+        if q.is_absolute():
+            try:
+                q = q.resolve().relative_to(root.resolve())
+            except ValueError:
+                return p
+        return os.path.normpath(str(q))
+
     # --keep: changed paths held at their working-tree state in BOTH arms. A test written this
     # session must be kept, or arm B loses it with the revert and passes on the old tests alone.
-    kept = [p for p in dict.fromkeys(changed) if p and under(p, args.keep)]
-    paths = [p for p in dict.fromkeys(args.paths or changed) if p and not under(p, args.keep)]
+    keep = [norm(k) for k in args.keep]
+    for k, raw in zip(keep, args.keep):
+        if not any(under(p, [k]) for p in changed):
+            die(f"--keep {raw} matches no changed path, so nothing would be held for it. Changed vs base: {', '.join(changed[:12]) or 'none'}")
+    kept = [p for p in dict.fromkeys(changed) if p and under(p, keep)]
+    paths = [p for p in dict.fromkeys([norm(a) for a in args.paths] or changed) if p and not under(p, keep)]
     if not paths:
         die("no changed paths vs base; nothing to revert")
     for p in paths + kept:
-        if under(p, args.link):
+        if under(p, [norm(l) for l in args.link]):
             die(f"changed path {p} lies under linked dir; copying into the worktree would write into the real repo")
 
     holder = Path(tempfile.mkdtemp(prefix="afterburn-revert-"))

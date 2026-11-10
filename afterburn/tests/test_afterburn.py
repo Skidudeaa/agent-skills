@@ -307,6 +307,23 @@ class RevertCheckTests(Base):
         self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
         self.assertTrue((repo.root / "test_new.py").is_file())
 
+    def test_keep_matches_any_spelling_of_the_path_and_refuses_a_miss(self) -> None:
+        # git prints `test_new.py`. `./test_new.py`, an absolute path and a positional `./m.py` must
+        # mean the same file, or the kept test is silently reverted and the verdict flips.
+        repo = self.make(covered=False)
+        repo.write("test_new.py", "from m import f\ndef test_f():\n    assert f() == 2\n")
+        cmd = (f"{sys.executable} -c \"import glob, importlib; "
+               "[importlib.import_module(n[:-3]).test_f() for n in sorted(glob.glob('test_*.py'))]\"")
+        for spelling in ("./test_new.py", str(repo.root / "test_new.py")):
+            out = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", spelling, "./m.py")
+            self.assertEqual(out.returncode, 0, spelling + "\n" + out.stdout + out.stderr)
+            self.assertIn("kept in both arms 1: test_new.py", out.stdout)
+            self.assertIn("paths 1: m.py", out.stdout)
+        miss = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", "test_nwe.py")
+        self.assertEqual(miss.returncode, 2, miss.stdout + miss.stderr)
+        self.assertIn("--keep test_nwe.py matches no changed path", miss.stderr)
+        self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+
     def test_reverted_test_file_is_flagged_on_covers_too(self) -> None:
         # The new test does not exercise the change, but the command names its file: arm B fails on
         # the missing file and reads COVERS. The note says so; --keep gives the true verdict.
