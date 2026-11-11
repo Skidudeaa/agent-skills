@@ -31,7 +31,7 @@ Never: unlabeled primary or destructive icons, placeholder text as the only labe
 
 ## The proof (run every time, before showing the owner)
 
-1. **Render with safe data.** Synthetic or de-identified content only, never a live patient record. Use the app's local harness or a demo record; production logins only when the owner runs the command himself.
+1. **Render with safe data.** Synthetic or de-identified content only, never a live patient record. Use the app's local harness or a demo record. A production login is fine when the project keeps a mock-patient account for it (somaNotes: the dr_smith login in `data/config/smoke_ne_login.json`).
 2. **Run `no-mud check`** on the old and the new render and keep its output. It lives next to this file (`~/.claude/skills/no-mud/check.py`; needs `uv`, Playwright 1.57 Chromium):
    ```
    uv run ~/.claude/skills/no-mud/check.py OLD_URL_OR_FILE --record /tmp/before.json [--state auth.json] [--ready SEL] --max-text N
