@@ -115,7 +115,6 @@ Top-tier rules are inlined in `~/.claude/CLAUDE.md`; this is the complete catalo
 - Reference documents land as FILES IN THE REPO (same turn, cite the path), not only as hosted artifact links.
 - "Review this plan" means judge the SUBSTANCE against the codebase — scaffolding defects are a footnote.
 - An approved plan executes END-TO-END in one session — pause only at gates whose inputs only the owner holds.
-- Flagging an optimization and asking for a ruling is stalling when the answer is obvious — and verify the premise behind your hesitation (read the artifact's own header).
 - After shipping user-facing features, update README/docs/changelog in the same session.
 - When the user is out of time, stop feature work and write a handoff capturing state, gotchas, next steps.
 - A focus/priority ruling is not scope-narrowing — picking a front does not license dropping the other workstreams.
