@@ -120,6 +120,21 @@ class HookTests(unittest.TestCase):
         self.assertIsNone(self.call("antigravity", "ABC", "PreInvocation"))
         self.assertIsNone(self.call("antigravity", "ABC", "PreCompact", trigger="auto"))
 
+    def test_uncovered_compaction_reports_working_set_only_after_compact(self):
+        (self.subdir / "edited.py").write_text("x = 1\n")
+        output = self.call("claude", "NONE", "SessionStart", source="compact")
+        message = output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("No compact-session checkpoint covers this compaction", message)
+        self.assertIn("main @ (no commit) with 1 changed path(s): ?? src/", message)
+        for source in ("startup", "resume"):
+            other = self.call("claude", "NONE", "SessionStart", source=source)
+            self.assertNotIn("No compact-session", other["hookSpecificOutput"]["additionalContext"])
+        bound = self.save("bound", "claude:NONE", 1)
+        covered = self.call("claude", "NONE", "SessionStart", source="compact")
+        context = covered["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(str(bound), context)
+        self.assertNotIn("No compact-session", context)
+
 
 if __name__ == "__main__":
     unittest.main()

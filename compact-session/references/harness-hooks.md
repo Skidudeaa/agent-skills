@@ -6,7 +6,7 @@ Merge the relevant entries into the project's existing configuration. The comman
 
 ## Claude Code
 
-In `.claude/settings.local.json` for a personal project setting, or `.claude/settings.json` for a shared one, merge these entries. Review the configured commands with `/hooks`. `SessionStart` reports the runtime ID at startup and reintroduces the matching path after resume or compaction. `PreCompact` observes both manual and automatic compaction. [Claude Code hooks](https://code.claude.com/docs/en/hooks#sessionstart)
+In `.claude/settings.local.json` for a personal project setting, `.claude/settings.json` for a shared one, or `~/.claude/settings.json` for every project, merge these entries. Review the configured commands with `/hooks`. `SessionStart` reports the runtime ID at startup and reintroduces the matching path after resume or compaction. When no checkpoint covers a compaction, it instead reports the branch, HEAD and up to 20 changed paths at the cut so the native summary's file claims can be checked. `PreCompact` observes both manual and automatic compaction. [Claude Code hooks](https://code.claude.com/docs/en/hooks#sessionstart)
 
 ```json
 {

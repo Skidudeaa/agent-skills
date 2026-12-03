@@ -16,6 +16,7 @@ from capture_state import capture
 
 
 CHECK_TIMEOUT = 2
+UNBOUND_PATHS = 20
 
 
 def git(cwd, *args):
@@ -94,6 +95,29 @@ def resume_context(state, root):
     )
 
 
+def unbound_context(root):
+    """Working-set facts for a compaction that no checkpoint covers. Empty outside Git.
+
+    Nothing runs between PreCompact and SessionStart(compact), so reading Git here
+    observes the same state the cut saw, with nothing to store or clean up.
+    """
+    status = git(root, "status", "--porcelain=v1", "--untracked-files=normal")
+    if status is None:
+        return ""
+    head = git(root, "rev-parse", "--short", "HEAD")
+    branch = git(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "(detached)"
+    changed = status.splitlines()
+    listed = "; ".join(line.strip() for line in changed[:UNBOUND_PATHS])
+    if len(changed) > UNBOUND_PATHS:
+        listed += f"; +{len(changed) - UNBOUND_PATHS} more"
+    tree = f"{len(changed)} changed path(s): {listed}" if changed else "a clean worktree"
+    return (
+        f" No compact-session checkpoint covers this compaction. At the cut {root} was on "
+        f"{branch} @ {head or '(no commit)'} with {tree}. Check the summary's claims about files, "
+        "edits and test results against git status and git diff before acting on them."
+    )
+
+
 def handle(host, event):
     google = host == "antigravity"
     name = event.get("hookEventName" if google else "hook_event_name")
@@ -119,6 +143,8 @@ def handle(host, event):
         state = find_checkpoint(root, session)
         if state:
             message += " " + resume_context(state, root)
+        elif source == "compact":
+            message += unbound_context(root)
     if google:
         return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message}}
