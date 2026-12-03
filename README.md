@@ -1,11 +1,12 @@
 # agent-skills
 
-My skills for coding agents. One copy lives here, and both **Claude Code** and
+My skills for coding agents. One copy lives here, and **Claude Code**, **Codex** and
 **Antigravity CLI (`agy`)** read it through symlinks, so a change made on one
 machine reaches every agent on every machine after a sync.
 
 | Skill | What it does | Status |
 |---|---|---|
+| [`compact-session`](compact-session/SKILL.md) | Compact an in-flight coding session. Pin the interrupted operation, the next move and its expected result before using the host's native context compaction. The same record can resume work in another agent. | Ready |
 | `feature-forensics` | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
 | `code-soak` | After a task is stable, in the same session: turn what you just learned into small, proven fixes or regression guards nearby. | Ready |
 | `fracture-review` | Fresh-session engineering review of a frozen change or integration boundary. Needs `fracture-review/scripts/fracture_review.py`. | Ready |
@@ -77,6 +78,8 @@ If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
 ---
 
 ## Using a skill
+
+To compact ongoing work, enter `/compact-session` in Claude Code or Antigravity, or `$compact-session` in Codex. Follow the [command for your host](compact-session/references/hosts.md). The skill saves a self-contained Markdown file under `.compact-session/` in the working tree, with exact Git evidence alongside it. A fresh agent with the same checkout can also take over with `Read <checkpoint path> and continue.` For project-specific automation, see the [hook configurations](compact-session/references/harness-hooks.md).
 
 **Claude Code:**
 - Type `/feature-forensics` followed by what you want.

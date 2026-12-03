@@ -1,0 +1,4 @@
+interface:
+  display_name: "Compact Session"
+  short_description: "Keep the exact stopping point through compaction"
+  default_prompt: "Use $compact-session to compact this coding session and preserve the exact next operation."
