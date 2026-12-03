@@ -11,7 +11,7 @@ Live pages: the DOM says where, rendered pixels say what is true, numbered tags 
 
 Screenshots (web, SwiftUI, macOS):
   measure  code reads the pixels: spacing, alignment, padding, palette, contrast, diffs. Free.
-  review   measure and package labeled crops for the current session to review.
+  review   measure and package labeled crops for Codex to review.
   ab       package the pair in both orders for a visual comparison.
 
   eye.py check   http://localhost:3000/dashboard --focus ".filter-bar"
@@ -42,7 +42,6 @@ import tempfile
 import time
 import traceback
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor
 
 try:
     import numpy as np
@@ -531,7 +530,7 @@ def measure(shot_path, ref_path=None, tokens_path=None, scale=1, crop_spec=None,
     return report, shot, ref
 
 
-# ---------------------------------------------------------------- what the models see
+# ---------------------------------------------------------------- what Codex sees
 def zoom_crop(img, b, margin):
     x, y, w, h = b
     left, top = max(0, x - margin), max(0, y - margin)
@@ -541,7 +540,7 @@ def zoom_crop(img, b, margin):
     return crop.resize((crop.width * factor, crop.height * factor), Image.NEAREST) if factor > 1 else crop
 
 
-def crops_for_models(report, shot, ref, scale):
+def crops_for_review(report, shot, ref, scale):
     margin = int(32 * scale)
     crops = []
     for region in report["regions"][:MAX_CROPS]:
@@ -643,28 +642,6 @@ MEASURED:
 """
 
 
-def merge_findings(answers):
-    """A finding two models reach independently outranks anything either says alone."""
-    rank = {"high": 0, "med": 1, "low": 2}
-    grouped = collections.OrderedDict()
-    for answer in answers:
-        for finding in (answer.get("result") or {}).get("findings", []):
-            key = (finding["region"], finding["category"])
-            grouped.setdefault(key, {"region": key[0], "category": key[1], "severity": finding["severity"],
-                                     "seen_by": [], "notes": []})
-            row = grouped[key]
-            if answer["model"] not in row["seen_by"]:
-                row["seen_by"].append(answer["model"])
-            row["notes"].append({"model": answer["model"], "what": finding["what"], "fix": finding["fix"]})
-            if rank[finding["severity"]] < rank[row["severity"]]:
-                row["severity"] = finding["severity"]
-    rows = list(grouped.values())
-    for row in rows:
-        row["confirmed"] = len(row["seen_by"]) >= 2
-    rows.sort(key=lambda r: (not r["confirmed"], rank[r["severity"]]))
-    return rows
-
-
 def review_packet(out, kind, prompt, schema, views):
     """Write a self-contained review request. Each capture keeps its own images."""
     parent = pathlib.Path(out).resolve() / "reviews"
@@ -687,81 +664,30 @@ def review_packet(out, kind, prompt, schema, views):
     return {"status": "awaiting_review", "packet": str(path)}
 
 
-def review_status(successes, total):
-    if successes == 0:
-        return "unavailable"
-    return "complete" if successes == total else "partial"
-
-
-def visual_review(reviewers, out, kind, images, prompt):
-    if not reviewers:
-        return {"review": review_packet(out, kind, prompt, FINDINGS_SCHEMA, [("current", images)])}
-    with ThreadPoolExecutor(len(reviewers)) as pool:
-        jobs = [pool.submit(call, images, prompt, FINDINGS_SCHEMA, kind) for call in reviewers]
-        answers = [job.result() for job in jobs]
-    received = sum("result" in answer for answer in answers)
-    report = {"review": {"status": review_status(received, len(answers))}, "models": answers}
-    if received:
-        report["findings"] = merge_findings(answers)
-    return report
-
-
-def run_review(args, reviewers=()):
+def run_review(args):
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     report, shot, ref = measure(args.shot, args.ref, args.tokens, args.scale, getattr(args, "crop", None), getattr(args, "halo", 0))
     annotate(report, shot, out / "annotated.png")
-    images = [("Full frame", shot)] + crops_for_models(report, shot, ref, args.scale)
+    images = [("Full frame", shot)] + crops_for_review(report, shot, ref, args.scale)
     ref_note = ("Each crop places the reference beside the current render: judge divergence from the reference."
                 if ref else "No reference was supplied: judge against the brief.")
     prompt = REVIEW_PROMPT.format(ref_note=ref_note, brief=args.brief or "(none)",
                                   measured=json.dumps(report, separators=(",", ":")))
-    report.update(visual_review(reviewers, out, "ui_review", images, prompt))
+    report["review"] = review_packet(out, "ui_review", prompt, FINDINGS_SCHEMA, [("current", images)])
     report["annotated"] = str(out / "annotated.png")
     (out / "report.json").write_text(json.dumps(report, indent=2))
     return report
 
 
-def settle_ab(rows):
-    """Keeps a verdict only when a model holds it in both orders, and models do not split."""
-    stable = {}
-    for model, (first, second) in rows.items():
-        if first in ("A", "B") and first == second:
-            stable[model] = first
-    votes = set(stable.values())
-    verdict = votes.pop() if len(votes) == 1 else "no_call"
-    return verdict, stable
-
-
-def run_ab(args, reviewers=()):
+def run_ab(args):
     a, b = load(args.a), load(args.b)
     prompt = ("Two versions of one UI. Judge only the visual design.\n"
               f"BRIEF: {args.brief or 'overall visual quality'}\n"
               "Pick the better image: 1 or 2. Base the choice on what you can see, never on the order shown.")
-    orders = (("AB", [("Image 1", a), ("Image 2", b)], {1: "A", 2: "B"}),
-              ("BA", [("Image 1", b), ("Image 2", a)], {1: "B", 2: "A"}))
-    if not reviewers:
-        views = [(tag, images) for tag, images, mapping in orders]
-        return {"review": review_packet(args.out, "ui_ab", prompt, AB_SCHEMA, views)}
-    with ThreadPoolExecutor(len(reviewers) * len(orders)) as pool:
-        jobs = [(tag, mapping, pool.submit(call, images, prompt, AB_SCHEMA, "ui_ab"))
-                for call in reviewers for tag, images, mapping in orders]
-        done = [(tag, mapping, job.result()) for tag, mapping, job in jobs]
-    rows = collections.defaultdict(dict)
-    detail = []
-    for tag, mapping, answer in done:
-        winner = str((answer.get("result") or {}).get("winner", ""))
-        pick = mapping.get(int(winner)) if winner in ("1", "2") else None
-        rows[answer["model"]][tag] = pick
-        detail.append({"model": answer["model"], "order": tag, "picked": pick,
-                       "why": (answer.get("result") or {}).get("why"), "error": answer.get("error")})
-    paired = {model: (votes["AB"], votes["BA"]) for model, votes in rows.items()
-              if votes.get("AB") and votes.get("BA")}
-    report = {"review": {"status": review_status(len(paired), len(reviewers))}, "calls": detail}
-    if paired:
-        report["verdict"], report["stable_models"] = settle_ab(paired)
-        report["note"] = "no_call means the answer changed with image order or the models split."
-    return report
+    views = [("AB", [("Image 1", a), ("Image 2", b)]),
+             ("BA", [("Image 1", b), ("Image 2", a)])]
+    return {"review": review_packet(args.out, "ui_ab", prompt, AB_SCHEMA, views)}
 
 
 # ---------------------------------------------------------------- live pages
@@ -1446,7 +1372,7 @@ def surface_of(arr, box_px):
     return dominant(arr[y0:y1, x0:x1])
 
 
-def run_check(args, reviewers=()):
+def run_check(args):
     try:
         from playwright.sync_api import Error as PlaywrightError, sync_playwright
     except ImportError:
@@ -1583,7 +1509,7 @@ def run_check(args, reviewers=()):
         bar = DESIGN_BAR.read_text() if DESIGN_BAR.exists() else "(none on file)"
         prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", bar=bar, measured=measured)
         images = [("Clean crop", clean), ("Tagged crop", tagged)]
-        report.update(visual_review(reviewers, out, "ui_check", images, prompt))
+        report["review"] = review_packet(out, "ui_check", prompt, FINDINGS_SCHEMA, [("current", images)])
     before = None
     if ref_survey:
         before_img = Image.open(ref_path).convert("RGB")
@@ -1613,21 +1539,7 @@ def run_check(args, reviewers=()):
     else:
         print_table(report)
         if args.review:
-            review = report["review"]
-            if review["status"] == "awaiting_review":
-                print(f"visual review  awaiting current session · {review['packet']}")
-            else:
-                print(f"visual review  {review['status']}")
-        for finding in report.get("findings", []):
-            tick = "CONFIRMED" if finding["confirmed"] else "one model"
-            print(f"\n{tick} {finding['severity']} {finding['region']} {finding['category']}")
-            for note in finding["notes"]:
-                print(f"   {note['model']}: {note['what']} Fix: {note['fix']}")
-        for answer in report.get("models", []):
-            if answer.get("error"):
-                print(f"model error  {answer['model']}: {answer['error']}")
-    if report.get("review", {}).get("status") == "unavailable":
-        return 2
+            print(f"visual review  awaiting Codex · {report['review']['packet']}")
     return 1 if failing else 0
 
 
@@ -1636,7 +1548,7 @@ def run_check(args, reviewers=()):
 # (the whole page with the focus box), what state the page was in (final URL, title, how many elements
 # the selector matched, the focused element's own text), what it saw (now, before, coverage), and why it
 # decided each row (the element cut from the real pixels, fill-on-behind swatches, text samples, and the
-# exact images the models received). Proofs land in a feed that `eye serve` shows live on the tailnet.
+# exact images in the Codex review packet). Proofs land in a feed that `eye serve` shows live on the tailnet.
 
 FEED = pathlib.Path(os.environ.get("EYE_FEED", pathlib.Path.home() / ".eye" / "feed"))
 SERVE_FILE = FEED.parent / "serve.json"
@@ -1861,18 +1773,7 @@ def proof_html(report, files, alarms):
                          + "</div></div>")
     parts.append("</section>")
     if report.get("review", {}).get("status") == "awaiting_review":
-        parts.append("<section><h2>Visual review</h2><p>The captured images are ready for the current session to review.</p></section>")
-    if report.get("models"):
-        parts.append("<section><h2>What the models said</h2><p class=issue>They received exactly two images: the Clean and Tagged crops above, plus the measured rows as JSON.</p>")
-        for finding in report.get("findings", []):
-            for note in finding["notes"]:
-                parts.append(f"<div class=finding><span class='tag {'FAIL' if finding['confirmed'] else 'warn'}'>{esc(finding['region'])}</span>"
-                             f"<b>{esc(finding['severity'])} {esc(finding['category'])}</b> {'(both models)' if finding['confirmed'] else '(one model)'}"
-                             f"<div class=who>{esc(note['model'])}</div><p class=issue>{esc(note['what'])}</p><p class=issue><b>Fix</b> {esc(note['fix'])}</p></div>")
-        for answer in report["models"]:
-            if answer.get("error"):
-                parts.append(f"<div class=alarm>{esc(answer['model'])} failed: {esc(answer['error'])}</div>")
-        parts.append("</section>")
+        parts.append("<section><h2>Visual review</h2><p>The captured images are ready for Codex to review.</p></section>")
     parts.append(f"</main><script>{PROOF_JS}</script></body></html>")
     return "".join(parts)
 
@@ -2108,7 +2009,7 @@ def run_gate(args):
     return 2
 
 
-def main(reviewers=()):
+def main():
     parser = argparse.ArgumentParser(description="UI vision specialist")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("measure", "review"):
@@ -2140,8 +2041,7 @@ def main(reviewers=()):
     p.add_argument("--storage-state", dest="storage_state", help="Playwright auth state for logged-in apps")
     p.add_argument("--tokens", help="JSON of design tokens, flat or nested, with hex values")
     p.add_argument("--limit", type=int, default=14, help="most tags to draw and print")
-    help_review = "ask the external reviewers, citing tags" if reviewers else "prepare the tagged images for this session to review"
-    p.add_argument("--review", action="store_true", help=help_review)
+    p.add_argument("--review", action="store_true", help="prepare the tagged images for Codex to review")
     p.add_argument("--brief", default="")
     p.add_argument("--json", action="store_true")
     p.add_argument("--out", help="output folder, default eye_out at the git root")
@@ -2154,15 +2054,13 @@ def main(reviewers=()):
     p.add_argument("--strikes", type=int, default=4, help="identical hook blocks before letting a human take over")
     p.add_argument("--out")
     args = parser.parse_args()
-    if reviewers and (args.command not in ("review", "ab", "check") or args.command == "check" and not args.review):
-        parser.error("paid review requires review, ab or check --review")
     if MISSING and args.command not in ("gate", "serve"):
         print(f"eye {args.command} could not run under {sys.executable}: {MISSING}\n"
               f"  fix: run {__file__} directly (uv builds its pinned environment), or pip install pillow numpy scipy playwright",
               file=sys.stderr)
         sys.exit(2)
     if args.command == "check":
-        sys.exit(run_check(args, reviewers))
+        sys.exit(run_check(args))
     if args.command == "gate":
         sys.exit(run_gate(args))
     if args.command == "serve":
@@ -2174,18 +2072,16 @@ def main(reviewers=()):
         annotate(report, shot, out / "annotated.png")
         report["annotated"] = str(out / "annotated.png")
     elif args.command == "review":
-        report = run_review(args, reviewers)
+        report = run_review(args)
     else:
-        report = run_ab(args, reviewers)
+        report = run_ab(args)
     json.dump(report, sys.stdout, indent=2)
     print()
-    if report.get("review", {}).get("status") == "unavailable":
-        sys.exit(2)
 
 
-def cli(reviewers=()):
+def cli():
     try:
-        main(reviewers)
+        main()
     except Exception:  # A crash means unverified. It must never read as a design failure.
         traceback.print_exc()
         sys.exit(2)

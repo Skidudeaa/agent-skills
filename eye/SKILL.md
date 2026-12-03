@@ -1,6 +1,6 @@
 ---
 name: eye
-description: Audit a rendered UI on this machine and review its tagged screenshots in the current agent session. Use for web UI changes, design comparisons, and native screenshots. Works in OMC without provider API keys.
+description: Audit rendered pixels and review tagged screenshots using the owner's signed-in Codex account. Use for web UI changes, design comparisons, and native screenshots, including inside OMC.
 ---
 
 # eye
@@ -27,7 +27,7 @@ Do not claim a color, a lift, or a contrast the table contradicts. A verdict is 
 
 ## Show the owner what you saw
 
-Every check writes a proof page showing the whole page with the checked area boxed, the final URL and title, the number of `--focus` matches, the focused element's text, the Git branch and revision, and uncommitted UI files. It includes before, current, and coverage views plus each flagged element with its measured swatches. Paid reviews also pin model findings to their tags. Give current-session findings alongside the proof link.
+Every check writes a proof page showing the whole page with the checked area boxed, the final URL and title, the number of `--focus` matches, the focused element's text, the Git branch and revision, and uncommitted UI files. It includes before, current, and coverage views plus each flagged element with its measured swatches. When a visual review was requested, give the Codex findings alongside the proof link.
 
 - The table's `looked at` line comes first. If it names the wrong page, a login screen, or the wrong element, stop: nothing below it counts.
 - `ALARM` lines (redirected, `--focus` matched several elements, no baseline on a dirty tree) mean the check may have looked at the wrong thing. Resolve them before reading any FAIL.
@@ -55,7 +55,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `--wait-for SEL`: wait for data to load.
 - `--storage-state auth.json`: logged-in apps. Create it once with `uvx playwright@1.58.0 codegen --save-storage=auth.json URL`.
 - `--tokens tokens.json`: warn on colors outside the token set. A warm dark surface outside the palette fails as a wash.
-- `--review --brief "dense, warm, quiet"` prepares the clean and tagged crops, measured rows, and owner's design brief for visual review in this session. Follow **Review the pixels** below.
+- `--review --brief "dense, warm, quiet"` prepares the clean and tagged crops, measured rows, and owner's design brief for Codex. Follow **Review the pixels** below.
 - `--limit N`: number of tags. Default 14.
 
 ## What the table means
@@ -120,13 +120,19 @@ xcrun simctl io booted screenshot shot.png
 
 ## Review the pixels
 
-Use `eye.py` in Claude Code, Codex, or OMC. For `review`, `ab`, and `check --review`, Eye writes a review packet on the machine that rendered the UI. The agent running the skill completes the review in the same session.
+Use the owner's signed-in ChatGPT subscription through Codex for every model judgment. For `review`, `ab`, and `check --review`, `eye.py` saves the measurements, review prompt and labeled PNGs on the machine that rendered them. The `review.packet` field in the JSON output and the terminal review line identify the packet.
 
-1. Open the `packet.json` named by `review.packet` in the JSON output or by the terminal's review line. Read its prompt and open the labeled PNGs in each requested view with your image tool. Paths in the packet are relative to the packet directory. If you ran Eye over SSH, copy that directory back and inspect those PNGs locally.
-2. For a UI or screenshot review, cite a measured tag, region, or the full frame for each finding. Give the visible issue and a concrete fix. For A/B, compare the versions in the supplied orders and give the reason for your preference. Attribute the judgment to the current session. Independent reviewer agreement requires independent reviews.
-3. Report your verdict with the proof or screenshot. `awaiting_review` means Eye has prepared the evidence and is waiting for you to look at it. If your session cannot view the images, report that the visual review is pending and give the packet path.
+- **Ordinary sessions and shell scripts** — Run the subscription reviewer on the packet as part of the requested review. This applies when invoking Eye from Claude Code or another agent too.
 
-Outside OMC, explicit paid Terra and Argon reviews are available through `~/.agents/skills/eye/eye_paid.py`. It accepts `review`, `ab`, and `check --review` with the same inputs. Existing scripts that expect provider answers should invoke this executable. A paid A/B run evaluates each order with each model.
+  ```bash
+  ~/.agents/skills/eye/eye_codex.py /path/from/eye/packet.json
+  ```
+
+  The helper verifies the ChatGPT login on that machine and attaches the images to a Codex review with GPT-6.1 Terra. It saves the verdict in `codex-review.json` beside the packet and reuses it when the inputs match. For A/B it submits the two orders independently and compares the votes. Report the saved verdict, any tag-specific findings and the proof link.
+- **Supervised OMC** — Have the managed ChatGPT-authenticated Codex worker inspect the packet with its image tool. An OMC lead passes the packet path through the session's managed work dispatch. Read the packet prompt, open its labeled images, and cite the measured tag or region for each finding. For A/B, report whether the review used independent contexts for the two orders. If a managed reviewer is unavailable, keep the packet and report its pending status.
+- **Remote screenshots** — The packet paths are relative to `packet.json`. Run the review on the droplet where Eye captured the UI, or copy the entire packet directory to the machine with the intended Codex login.
+
+`awaiting_review` means capture succeeded and the visual verdict is still pending. Keep the pixel verdict and the Codex judgment distinct in the response.
 
 ## Blind spots
 
@@ -143,4 +149,4 @@ Needs `uv`. Running `eye.py` builds its own environment, which works on Ubuntu's
 uvx playwright@1.58.0 install chromium
 ```
 
-`eye.py` runs without model API keys. Only the optional `eye_paid.py` executable uses `OPENAI_API_KEY` and `GEMINI_API_KEY`.
+Pixel checks run locally. Visual review requires the owner's ChatGPT login in Codex. If login, model access, or subscription allowance is unavailable, report the issue with the saved packet.

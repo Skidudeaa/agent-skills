@@ -1,8 +1,10 @@
-"""Exercise the installed CLI contract for current-session review and OMC admission."""
+"""Exercise Eye's pixel capture, Codex subscription reviewer and OMC admission."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +15,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 EYE = HERE.parent / "eye.py"
-PAID = HERE.parent / "eye_paid.py"
+REVIEWER = HERE.parent / "eye_codex.py"
 BRIEF = "Make the action easy to find"
 
 
@@ -33,16 +35,45 @@ class OfflineReviewTests(unittest.TestCase):
             "        raise PermissionError('network disabled by test')\n"
             "sys.addaudithook(deny_network)\n"
         )
-        self.env = {**os.environ, "OPENAI_API_KEY": "canary", "GEMINI_API_KEY": "canary",
-                    "EYE_OPENAI_BASE": "http://127.0.0.1:9", "EYE_GEMINI_BASE": "http://127.0.0.1:9",
-                    "EYE_TEST_NETWORK_LOG": str(self.network_log), "EYE_FEED": str(self.root / "private-feed"),
-                    "PYTHONPATH": os.pathsep.join([str(self.root), os.environ.get("PYTHONPATH", "")])}
-        self.env.pop("EYE_PROXY", None)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        fake = self.bin / "codex"
+        shutil.copyfile(HERE / "fake_codex.py", fake)
+        fake.chmod(0o700)
+        self.scenario()
+        codex_home = self.root / "codex-home"
+        codex_home.mkdir()
+        self.reviewer_home = self.root / "fake-home"
+        self.reviewer_home.mkdir()
+        (codex_home / "config.toml").write_text('model_provider="untrusted_fixture"\nforced_login_method="api"\n')
+        keep = ("HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH", "LD_LIBRARY_PATH")
+        self.env = {name: os.environ[name] for name in keep if name in os.environ}
+        self.env.update(PATH=os.pathsep.join([str(self.bin), os.environ["PATH"]]), CODEX_HOME=str(codex_home),
+                        EYE_TEST_NETWORK_LOG=str(self.network_log), EYE_FEED=str(self.root / "private-feed"),
+                        PYTHONPATH=str(self.root))
+        for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_ACCESS_TOKEN",
+                    "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "EYE_OPENAI_BASE", "EYE_GEMINI_BASE"):
+            self.env[key] = "eye-test-canary"
+
+    def scenario(self, **fields):
+        (self.bin / "scenario.json").write_text(json.dumps(fields))
+
+    def calls(self):
+        path = self.bin / "calls.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def codex(self, packet, *, extra=None):
+        run = subprocess.run([sys.executable, str(REVIEWER), str(packet)], cwd=self.root,
+                             env={**self.env, "HOME": str(self.reviewer_home), **(extra or {})},
+                             text=True, capture_output=True, timeout=30)
+        self.assertFalse(self.network_log.exists())
+        return run
 
     def packet(self, args, kind, expected_exit=0):
         cmd = [sys.executable, str(EYE), *map(str, args), "--out", str(self.root / "review"), "--brief", BRIEF]
         run = subprocess.run(cmd, cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
         self.assertFalse(self.network_log.exists(), "the offline entrypoint tried to open a network connection")
+        self.assertFalse(self.calls(), "packet preparation launched Codex")
         self.assertEqual(run.returncode, expected_exit, run.stderr)
         report = json.loads(run.stdout)
         self.assertEqual(report["review"]["status"], "awaiting_review")
@@ -93,20 +124,108 @@ class OfflineReviewTests(unittest.TestCase):
                 clean, tagged = next(iter(views.values()))
                 self.assertNotEqual(clean, tagged)
 
-    def test_paid_entrypoint_refuses_a_supervised_session_before_processing(self):
+    def test_account_reviewer_uses_chatgpt_and_receives_pixels_and_schema(self):
+        report, _ = self.packet(["check", HERE / "app" / "turn2.html", "--focus", ".filter-bar",
+                                 "--json", "--review"], "ui_check")
+        packet = Path(report["review"]["packet"])
+        run = self.codex(packet)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(json.loads((packet.parent / "codex-review.json").read_text()), result)
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["reviewer"], "codex-chatgpt")
+        self.assertEqual(result["findings"][0]["region"], "#3")
+        login, review = self.calls()
+        self.assertEqual(login["args"][-2:], ["login", "status"])
+        self.assertFalse(login["canaries"] or review["canaries"])
+        self.assertEqual(len(review["images"]), 2)
+        self.assertIn(BRIEF, review["prompt"])
+        self.assertIn("unmistakable visual hierarchy", review["prompt"])
+        self.assertIn("findings", review["schema"]["properties"])
+        for setting in ('forced_login_method="chatgpt"', 'model_provider="openai"',
+                        "read-only", "--ignore-user-config"):
+            self.assertIn(setting, review["args"])
+        cached = self.codex(packet)
+        self.assertEqual(cached.returncode, 0, cached.stderr)
+        self.assertEqual(json.loads(cached.stdout), result)
+        self.assertEqual(len(self.calls()), 2, "an unchanged review consumed another Codex call")
+
+    def test_api_login_unknown_status_and_logged_out_halt_before_inference(self):
+        report, _ = self.packet(["ab", HERE / "ref_1x.png", HERE / "bad_1x.png"], "ui_ab")
+        packet = Path(report["review"]["packet"])
+        for text, exit_code in [("Logged in using an API key", 0), ("Logged in using ChatGPT proxy", 0),
+                                ("Not logged in", 1), ("Logged in using ChatGPT", 1)]:
+            with self.subTest(text=text, exit_code=exit_code):
+                self.scenario(login=text, login_exit=exit_code)
+                run = self.codex(packet)
+                self.assertEqual(run.returncode, 2, run.stdout)
+                self.assertFalse((packet.parent / "codex-review.json").exists())
+                self.assertTrue(all("exec" not in call["args"] for call in self.calls()))
+        self.assertEqual(len(self.calls()), 4)
+        without_codex = self.root / "empty-bin"
+        without_codex.mkdir()
+        run = self.codex(packet, extra={"PATH": str(without_codex)})
+        self.assertEqual(run.returncode, 2)
+        self.assertFalse((packet.parent / "codex-review.json").exists())
+
+    def test_noninteractive_shell_finds_subscription_client_in_user_bin(self):
+        report, _ = self.packet(["review", HERE / "ref_1x.png"], "ui_review")
+        fallback = self.reviewer_home / ".local" / "bin"
+        shutil.copytree(self.bin, fallback)
+        minimal_path = self.root / "python-only"
+        minimal_path.mkdir()
+        (minimal_path / "python3").symlink_to(sys.executable)
+        run = self.codex(Path(report["review"]["packet"]), extra={"PATH": str(minimal_path)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["reviewer"], "codex-chatgpt")
+        login, review = [json.loads(line) for line in (fallback / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual(login["args"][-2:], ["login", "status"])
+        self.assertIn("exec", review["args"])
+
+    def test_ab_reviewer_compares_both_orders_and_discards_position_bias(self):
+        report, _ = self.packet(["ab", HERE / "ref_1x.png", HERE / "bad_1x.png"], "ui_ab")
+        packet = Path(report["review"]["packet"])
+        forward = next(view for view in json.loads(packet.read_text())["views"] if view["id"] == "AB")
+        hashes = [hashlib.sha256((packet.parent / image["path"]).read_bytes()).hexdigest()
+                  for image in forward["images"]]
+        expected = "A" if hashes[0] < hashes[1] else "B"
+        for pick_first in (False, True):
+            with self.subTest(pick_first=pick_first):
+                self.scenario(pick_first=pick_first)
+                before = len(self.calls())
+                isolated = self.root / f"case-{pick_first}"
+                shutil.copytree(packet.parent, isolated)
+                run = self.codex(isolated / packet.name)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                result = json.loads(run.stdout)
+                first, second = [call for call in self.calls()[before:] if "exec" in call["args"]]
+                self.assertEqual(first["images"], list(reversed(second["images"])))
+                self.assertIn(hashes, [first["images"], second["images"]])
+                self.assertEqual(result["verdict"], "no_call" if pick_first else expected)
+
+    def test_malformed_or_failed_reviews_do_not_acquire_a_verdict(self):
+        report, _ = self.packet(["review", HERE / "ref_1x.png"], "ui_review")
+        packet = Path(report["review"]["packet"])
+        for scenario in ({"response": "{}"}, {"exec_exit": 1}):
+            with self.subTest(scenario=scenario):
+                self.scenario(**scenario)
+                run = self.codex(packet)
+                self.assertEqual(run.returncode, 2, run.stdout)
+                self.assertFalse((packet.parent / "codex-review.json").exists())
+
+    def test_supervised_session_cannot_launch_a_direct_child(self):
+        report, _ = self.packet(["ab", HERE / "ref_1x.png", HERE / "bad_1x.png"], "ui_ab")
+        packet = Path(report["review"]["packet"])
         for marker in ({"OMC_PAIR_ACTIVE": "1"}, {"GOV_STATE_DIR": str(self.root / "night")}):
             with self.subTest(marker=marker):
-                run = subprocess.run([sys.executable, str(PAID), "review", str(HERE / "ref_1x.png")],
-                                     cwd=self.root, env={**self.env, **marker},
-                                     text=True, capture_output=True, timeout=30)
+                run = self.codex(packet, extra=marker)
                 self.assertEqual(run.returncode, 2)
-                self.assertIn("OMC", run.stderr)
-                self.assertFalse(self.network_log.exists())
-                self.assertFalse((self.root / "eye_out").exists())
+                self.assertFalse(self.calls(), "a supervised call launched an unmanaged Codex child")
+                self.assertFalse((packet.parent / "codex-review.json").exists())
 
 
 class GuardAdmissionTests(unittest.TestCase):
-    def test_guard_admits_pixel_and_session_review_commands_but_denies_paid_executable(self):
+    def test_guard_admits_capture_and_preserves_the_direct_child_prohibition(self):
         override = os.environ.get("EYE_TEST_OMC_GUARD")
         manifest = Path.home() / ".local/share/omc-runtime-kit/active.json"
         if override:
@@ -119,18 +238,17 @@ class GuardAdmissionTests(unittest.TestCase):
             (EYE, ["measure", "shot.png"]), (EYE, ["check", "page.html"]),
             (EYE, ["check", "page.html", "--review"]), (EYE, ["review", "shot.png"]),
             (EYE, ["ab", "a.png", "b.png"]), (EYE, ["gate"]), (EYE, ["serve"]),
-            (PAID, ["review", "shot.png"]), (PAID, ["ab", "a.png", "b.png"]),
-            (PAID, ["check", "page.html", "--review"]),
+            ("codex", ["exec", "review"]),
         ]
         for script, args in commands:
-            for tool, key, prefix in [("Bash", "command", []), ("exec_command", "cmd", ["python3"])]:
+            for tool, key, prefix in [("Bash", "command", []), ("exec_command", "cmd", ["python3"] if script == EYE else [])]:
                 cmd = shlex.join([*prefix, str(script), *args])
                 with self.subTest(command=cmd, tool=tool):
                     hook = {"tool_name": tool, "tool_input": {key: cmd}}
                     run = subprocess.run([sys.executable, str(guard)], input=json.dumps(hook), text=True,
                                          capture_output=True, check=True, timeout=10)
                     decision = json.loads(run.stdout).get("hookSpecificOutput", {}).get("permissionDecision")
-                    self.assertEqual(decision, "deny" if script == PAID else None)
+                    self.assertEqual(decision, None if script == EYE else "deny")
 
 
 if __name__ == "__main__":
