@@ -1,6 +1,6 @@
 ---
 name: eye
-description: UI vision specialist tied to rendered pixels. Use after any change to a web UI, when matching a design, tuning visual style, or fitting a new element into a screen. Read its numbers instead of eyeballing a screenshot or trusting CSS.
+description: Audit a rendered UI on this machine and review its tagged screenshots in the current agent session. Use for web UI changes, design comparisons, and native screenshots. Works in OMC without provider API keys.
 ---
 
 # eye
@@ -27,7 +27,7 @@ Do not claim a color, a lift, or a contrast the table contradicts. A verdict is 
 
 ## Show the owner what you saw
 
-The owner does not trust a verdict he cannot see. Every check writes a proof page: the whole page with the checked area boxed, what the page really was (final URL, title, how many elements `--focus` matched, the focused element's own text, git branch@HEAD and uncommitted UI files), before/now/coverage views, each flagged element cut from the real pixels with its measured swatches, and what each model said pinned to its tag.
+Every check writes a proof page showing the whole page with the checked area boxed, the final URL and title, the number of `--focus` matches, the focused element's text, the Git branch and revision, and uncommitted UI files. It includes before, current, and coverage views plus each flagged element with its measured swatches. Paid reviews also pin model findings to their tags. Give current-session findings alongside the proof link.
 
 - The table's `looked at` line comes first. If it names the wrong page, a login screen, or the wrong element, stop: nothing below it counts.
 - `ALARM` lines (redirected, `--focus` matched several elements, no baseline on a dirty tree) mean the check may have looked at the wrong thing. Resolve them before reading any FAIL.
@@ -55,7 +55,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `--wait-for SEL`: wait for data to load.
 - `--storage-state auth.json`: logged-in apps. Create it once with `uvx playwright@1.58.0 codegen --save-storage=auth.json URL`.
 - `--tokens tokens.json`: warn on colors outside the token set. A warm dark surface outside the palette fails as a wash.
-- `--review --brief "dense, warm, quiet"`: also ask Terra and Argon, with findings cited by tag. Two paid calls. Use it once the table is clean. Both models judge against the owner's bar in `DESIGN_AGENT.md` beside `eye.py`.
+- `--review --brief "dense, warm, quiet"` prepares the clean and tagged crops, measured rows, and owner's design brief for visual review in this session. Follow **Review the pixels** below.
 - `--limit N`: number of tags. Default 14.
 
 ## What the table means
@@ -74,7 +74,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 
 Only painted content is measured. Lines clipped by an overflow box, closed `<details>`, and elements outside their scroll container are skipped.
 
-Exit codes: 0 no FAIL, 1 FAIL, 2 the tool could not run. Treat 2 as unverified.
+For `check`, exit 0 means the pixel audit has no new FAIL, exit 1 indicates a measured failure, and exit 2 means the check could not run. The visual review has its own status.
 
 ## The done gate
 
@@ -116,7 +116,17 @@ xcrun simctl io booted screenshot shot.png
 ~/.agents/skills/eye/eye.py ab a.png b.png --brief "reads calmer at a glance"
 ```
 
-`--scale` must equal the device pixel ratio. `--crop x,y,w,h` takes points, with `--halo` for context. Read `surfaces.blended` (panels under 10 dE from what they sit on), `surfaces.wash`, `text_dimmer` (against `--ref`, 5% rule), `layout` and `low_contrast` in the JSON. `measure` finds boxes from pixels, so it is weak on busy screens without `--ref`, and a panel too close to its parent to be found at all stays invisible. `ab` returning `no_call` means treat it as a tie.
+`--scale` must equal the device pixel ratio. `--crop x,y,w,h` takes points, with `--halo` for context. Read `surfaces.blended` (panels under 10 dE from what they sit on), `surfaces.wash`, `text_dimmer` (against `--ref`, 5% rule), `layout` and `low_contrast` in the JSON. `measure` finds boxes from pixels, so it is weak on busy screens without `--ref`, and a panel too close to its parent to be found at all stays invisible.
+
+## Review the pixels
+
+Use `eye.py` in Claude Code, Codex, or OMC. For `review`, `ab`, and `check --review`, Eye writes a review packet on the machine that rendered the UI. The agent running the skill completes the review in the same session.
+
+1. Open the `packet.json` named by `review.packet` in the JSON output or by the terminal's review line. Read its prompt and open the labeled PNGs in each requested view with your image tool. Paths in the packet are relative to the packet directory. If you ran Eye over SSH, copy that directory back and inspect those PNGs locally.
+2. For a UI or screenshot review, cite a measured tag, region, or the full frame for each finding. Give the visible issue and a concrete fix. For A/B, compare the versions in the supplied orders and give the reason for your preference. Attribute the judgment to the current session. Independent reviewer agreement requires independent reviews.
+3. Report your verdict with the proof or screenshot. `awaiting_review` means Eye has prepared the evidence and is waiting for you to look at it. If your session cannot view the images, report that the visual review is pending and give the packet path.
+
+Outside OMC, explicit paid Terra and Argon reviews are available through `~/.agents/skills/eye/eye_paid.py`. It accepts `review`, `ab`, and `check --review` with the same inputs. Existing scripts that expect provider answers should invoke this executable. A paid A/B run evaluates each order with each model.
 
 ## Blind spots
 
@@ -133,4 +143,4 @@ Needs `uv`. Running `eye.py` builds its own environment, which works on Ubuntu's
 uvx playwright@1.58.0 install chromium
 ```
 
-`OPENAI_API_KEY` and `GEMINI_API_KEY` are only needed for `--review`, `review`, and `ab`.
+`eye.py` runs without model API keys. Only the optional `eye_paid.py` executable uses `OPENAI_API_KEY` and `GEMINI_API_KEY`.

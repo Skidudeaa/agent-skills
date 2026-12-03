@@ -11,8 +11,8 @@ Live pages: the DOM says where, rendered pixels say what is true, numbered tags 
 
 Screenshots (web, SwiftUI, macOS):
   measure  code reads the pixels: spacing, alignment, padding, palette, contrast, diffs. Free.
-  review   measure, then GPT-6.1 Terra and Gemini 4 Argon look at zoomed crops.
-  ab       each model judges A/B in both orders. Order-dependent answers count as no signal.
+  review   measure and package labeled crops for the current session to review.
+  ab       package the pair in both orders for a visual comparison.
 
   eye.py check   http://localhost:3000/dashboard --focus ".filter-bar"
   eye.py gate
@@ -20,18 +20,15 @@ Screenshots (web, SwiftUI, macOS):
   eye.py review  shot.png --ref design.png --brief "dense, warm, quiet" --scale 2
   eye.py ab      a.png b.png --brief "which reads calmer at a glance"
 
-Env: OPENAI_API_KEY, GEMINI_API_KEY. Swap models with EYE_OPENAI_MODEL, EYE_GEMINI_MODEL.
 Run it as ./eye.py (uv builds the pinned environment once), so a directory's pyenv pin or a
 system Python that refuses pip cannot break it. python3 eye.py works when the deps are present.
 """
 import argparse
-import base64
 import collections
 import fnmatch
 import hashlib
 import html
 import http.server
-import io
 import json
 import math
 import os
@@ -41,11 +38,10 @@ import shutil
 import signal as os_signal  # scipy's signal module is imported below under the bare name
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
-import urllib.error
 import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 try:
@@ -57,13 +53,7 @@ except ImportError as err:
     # gate is stdlib-only: a missing pixel library must not turn a Stop hook into a permanent block.
     MISSING = err
 
-OPENAI_MODEL = os.environ.get("EYE_OPENAI_MODEL", "gpt-6.1-terra")
-GEMINI_MODEL = os.environ.get("EYE_GEMINI_MODEL", "gemini-4-argon")
-OPENAI_BASE = os.environ.get("EYE_OPENAI_BASE", "https://api.openai.com")
-GEMINI_BASE = os.environ.get("EYE_GEMINI_BASE", "https://generativelanguage.googleapis.com")
-TIMEOUT = 900  # Google recommends at least 15 minutes for Argon.
 MAX_CROPS = 8
-MAX_PATCHES = 28000  # OpenAI rejects images above 30,000 32px patches.
 CATEGORIES = ["spacing", "alignment", "color", "type", "hierarchy", "density",
               "contrast", "overflow", "clipping", "missing", "other"]
 
@@ -636,91 +626,6 @@ def annotate(report, shot, path):
     canvas.save(path)
 
 
-def png_b64(img):
-    w, h = img.size
-    patches = math.ceil(w / 32) * math.ceil(h / 32)
-    if patches > MAX_PATCHES:
-        shrink = math.sqrt(MAX_PATCHES / patches) * 0.98
-        img = img.resize((int(w * shrink), int(h * shrink)), Image.LANCZOS)
-    buffer = io.BytesIO()
-    img.save(buffer, "PNG")
-    return base64.b64encode(buffer.getvalue()).decode()
-
-
-# ---------------------------------------------------------------- model calls
-def post(url, headers, payload):
-    request = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json", **headers})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.loads(response.read())
-
-
-def parse_json(text):
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError(f"no JSON object in model output: {text[:200]!r}")
-    return json.loads(text[start:end + 1])
-
-
-def call_openai(images, prompt, schema, name):
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        return {"model": OPENAI_MODEL, "error": "OPENAI_API_KEY not set"}
-
-    def payload(detail):
-        content = [{"type": "input_text", "text": prompt}]
-        for label, img in images:
-            content.append({"type": "input_text", "text": label})
-            content.append({"type": "input_image", "image_url": "data:image/png;base64," + png_b64(img),
-                            "detail": detail})
-        return {"model": OPENAI_MODEL, "reasoning": {"effort": "high"},
-                "text": {"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
-                "input": [{"role": "user", "content": content}]}
-
-    headers = {"Authorization": f"Bearer {key}"}
-    url = f"{OPENAI_BASE}/v1/responses"
-    try:
-        detail = "original"
-        try:
-            data = post(url, headers, payload(detail))
-        except urllib.error.HTTPError as err:
-            if err.code != 400:
-                raise
-            detail = "high"  # GPT-6.1 Terra is missing from OpenAI's sizing table.
-            data = post(url, headers, payload(detail))
-        text = "".join(c.get("text", "") for item in data.get("output", []) if item.get("type") == "message"
-                       for c in item.get("content", []) if c.get("type") == "output_text")
-        return {"model": OPENAI_MODEL, "detail": detail, "usage": data.get("usage"), "result": parse_json(text)}
-    except Exception as err:  # One failed eye must not blind the other.
-        return {"model": OPENAI_MODEL, "error": describe(err)}
-
-
-def call_gemini(images, prompt, schema, name):
-    key = os.environ.get("GEMINI_API_KEY")
-    if not key:
-        return {"model": GEMINI_MODEL, "error": "GEMINI_API_KEY not set"}
-    content = []
-    for label, img in images:
-        content.append({"type": "text", "text": label})
-        content.append({"type": "image", "data": png_b64(img), "mime_type": "image/png", "resolution": "ultra_high"})
-    shape = json.dumps(schema, separators=(",", ":"))
-    content.append({"type": "text", "text": f"{prompt}\n\nReturn only one JSON object matching this schema:\n{shape}"})
-    body = {"model": GEMINI_MODEL, "input": content, "generation_config": {"thinking_level": "high"}}
-    headers = {"x-goog-api-key": key, "Api-Revision": "2026-05-20"}
-    try:
-        data = post(f"{GEMINI_BASE}/v1beta/interactions", headers, body)
-        text = "".join(c.get("text", "") for step in data.get("steps", []) if step.get("type") == "model_output"
-                       for c in step.get("content", []) if c.get("type") == "text")
-        return {"model": GEMINI_MODEL, "usage": data.get("usage"), "result": parse_json(text)}
-    except Exception as err:
-        return {"model": GEMINI_MODEL, "error": describe(err)}
-
-
-def describe(err):
-    if isinstance(err, urllib.error.HTTPError):
-        return f"HTTP {err.code}: {err.read()[:400].decode('utf-8', 'replace')}"
-    return f"{type(err).__name__}: {err}"
-
-
 # ---------------------------------------------------------------- review and A/B
 REVIEW_PROMPT = """You are a senior product designer reviewing a rendered UI.
 
@@ -760,7 +665,48 @@ def merge_findings(answers):
     return rows
 
 
-def run_review(args):
+def review_packet(out, kind, prompt, schema, views):
+    """Write a self-contained review request. Each capture keeps its own images."""
+    parent = pathlib.Path(out).resolve() / "reviews"
+    parent.mkdir(parents=True, exist_ok=True)
+    directory = pathlib.Path(tempfile.mkdtemp(prefix=kind + "-", dir=parent))
+    packet = {"version": 1, "kind": kind, "prompt": prompt, "schema": schema, "views": []}
+    try:
+        for number, (view_id, images) in enumerate(views, 1):
+            items = []
+            for index, (label, image) in enumerate(images, 1):
+                filename = f"view-{number}-image-{index}.png"
+                image.save(directory / filename)
+                items.append({"label": label, "path": filename})
+            packet["views"].append({"id": view_id, "images": items})
+        path = directory / "packet.json"
+        path.write_text(json.dumps(packet, indent=2) + "\n")
+    except Exception:
+        shutil.rmtree(directory)
+        raise
+    return {"status": "awaiting_review", "packet": str(path)}
+
+
+def review_status(successes, total):
+    if successes == 0:
+        return "unavailable"
+    return "complete" if successes == total else "partial"
+
+
+def visual_review(reviewers, out, kind, images, prompt):
+    if not reviewers:
+        return {"review": review_packet(out, kind, prompt, FINDINGS_SCHEMA, [("current", images)])}
+    with ThreadPoolExecutor(len(reviewers)) as pool:
+        jobs = [pool.submit(call, images, prompt, FINDINGS_SCHEMA, kind) for call in reviewers]
+        answers = [job.result() for job in jobs]
+    received = sum("result" in answer for answer in answers)
+    report = {"review": {"status": review_status(received, len(answers))}, "models": answers}
+    if received:
+        report["findings"] = merge_findings(answers)
+    return report
+
+
+def run_review(args, reviewers=()):
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     report, shot, ref = measure(args.shot, args.ref, args.tokens, args.scale, getattr(args, "crop", None), getattr(args, "halo", 0))
@@ -770,12 +716,7 @@ def run_review(args):
                 if ref else "No reference was supplied: judge against the brief.")
     prompt = REVIEW_PROMPT.format(ref_note=ref_note, brief=args.brief or "(none)",
                                   measured=json.dumps(report, separators=(",", ":")))
-    with ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(call, images, prompt, FINDINGS_SCHEMA, "ui_review")
-                for call in (call_openai, call_gemini)]
-        answers = [job.result() for job in jobs]
-    report["findings"] = merge_findings(answers)
-    report["models"] = answers
+    report.update(visual_review(reviewers, out, "ui_review", images, prompt))
     report["annotated"] = str(out / "annotated.png")
     (out / "report.json").write_text(json.dumps(report, indent=2))
     return report
@@ -792,16 +733,19 @@ def settle_ab(rows):
     return verdict, stable
 
 
-def run_ab(args):
+def run_ab(args, reviewers=()):
     a, b = load(args.a), load(args.b)
     prompt = ("Two versions of one UI. Judge only the visual design.\n"
               f"BRIEF: {args.brief or 'overall visual quality'}\n"
               "Pick the better image: 1 or 2. Base the choice on what you can see, never on the order shown.")
     orders = (("AB", [("Image 1", a), ("Image 2", b)], {1: "A", 2: "B"}),
               ("BA", [("Image 1", b), ("Image 2", a)], {1: "B", 2: "A"}))
-    with ThreadPoolExecutor(4) as pool:
+    if not reviewers:
+        views = [(tag, images) for tag, images, mapping in orders]
+        return {"review": review_packet(args.out, "ui_ab", prompt, AB_SCHEMA, views)}
+    with ThreadPoolExecutor(len(reviewers) * len(orders)) as pool:
         jobs = [(tag, mapping, pool.submit(call, images, prompt, AB_SCHEMA, "ui_ab"))
-                for call in (call_openai, call_gemini) for tag, images, mapping in orders]
+                for call in reviewers for tag, images, mapping in orders]
         done = [(tag, mapping, job.result()) for tag, mapping, job in jobs]
     rows = collections.defaultdict(dict)
     detail = []
@@ -811,9 +755,13 @@ def run_ab(args):
         rows[answer["model"]][tag] = pick
         detail.append({"model": answer["model"], "order": tag, "picked": pick,
                        "why": (answer.get("result") or {}).get("why"), "error": answer.get("error")})
-    verdict, stable = settle_ab({m: (o.get("AB"), o.get("BA")) for m, o in rows.items()})
-    return {"verdict": verdict, "stable_models": stable, "calls": detail,
-            "note": "no_call means the answer changed with image order or the models split."}
+    paired = {model: (votes["AB"], votes["BA"]) for model, votes in rows.items()
+              if votes.get("AB") and votes.get("BA")}
+    report = {"review": {"status": review_status(len(paired), len(reviewers))}, "calls": detail}
+    if paired:
+        report["verdict"], report["stable_models"] = settle_ab(paired)
+        report["note"] = "no_call means the answer changed with image order or the models split."
+    return report
 
 
 # ---------------------------------------------------------------- live pages
@@ -1498,7 +1446,7 @@ def surface_of(arr, box_px):
     return dominant(arr[y0:y1, x0:x1])
 
 
-def run_check(args):
+def run_check(args, reviewers=()):
     try:
         from playwright.sync_api import Error as PlaywrightError, sync_playwright
     except ImportError:
@@ -1635,11 +1583,7 @@ def run_check(args):
         bar = DESIGN_BAR.read_text() if DESIGN_BAR.exists() else "(none on file)"
         prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", bar=bar, measured=measured)
         images = [("Clean crop", clean), ("Tagged crop", tagged)]
-        with ThreadPoolExecutor(2) as pool:
-            jobs = [pool.submit(call, images, prompt, FINDINGS_SCHEMA, "ui_check") for call in (call_openai, call_gemini)]
-            answers = [job.result() for job in jobs]
-        report["findings"] = merge_findings(answers)
-        report["models"] = answers
+        report.update(visual_review(reviewers, out, "ui_check", images, prompt))
     before = None
     if ref_survey:
         before_img = Image.open(ref_path).convert("RGB")
@@ -1668,6 +1612,12 @@ def run_check(args):
         print()
     else:
         print_table(report)
+        if args.review:
+            review = report["review"]
+            if review["status"] == "awaiting_review":
+                print(f"visual review  awaiting current session · {review['packet']}")
+            else:
+                print(f"visual review  {review['status']}")
         for finding in report.get("findings", []):
             tick = "CONFIRMED" if finding["confirmed"] else "one model"
             print(f"\n{tick} {finding['severity']} {finding['region']} {finding['category']}")
@@ -1676,6 +1626,8 @@ def run_check(args):
         for answer in report.get("models", []):
             if answer.get("error"):
                 print(f"model error  {answer['model']}: {answer['error']}")
+    if report.get("review", {}).get("status") == "unavailable":
+        return 2
     return 1 if failing else 0
 
 
@@ -1908,6 +1860,8 @@ def proof_html(report, files, alarms):
                          + "".join(f"<p class='issue {esc(i['level'])}'><b>{esc(i['level'].upper())} {esc(i['code'])}</b> {esc(i['text'])}</p>" for i in f["issues"])
                          + "</div></div>")
     parts.append("</section>")
+    if report.get("review", {}).get("status") == "awaiting_review":
+        parts.append("<section><h2>Visual review</h2><p>The captured images are ready for the current session to review.</p></section>")
     if report.get("models"):
         parts.append("<section><h2>What the models said</h2><p class=issue>They received exactly two images: the Clean and Tagged crops above, plus the measured rows as JSON.</p>")
         for finding in report.get("findings", []):
@@ -2154,7 +2108,7 @@ def run_gate(args):
     return 2
 
 
-def main():
+def main(reviewers=()):
     parser = argparse.ArgumentParser(description="UI vision specialist")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("measure", "review"):
@@ -2172,6 +2126,7 @@ def main():
     p.add_argument("a")
     p.add_argument("b")
     p.add_argument("--brief", default="")
+    p.add_argument("--out", default="eye_out", help="output folder for the comparison packet")
     p = sub.add_parser("check", help="audit one area of a live page")
     p.add_argument("url", help="URL or local HTML file")
     p.add_argument("--focus", help="CSS selector for the area under work")
@@ -2185,7 +2140,8 @@ def main():
     p.add_argument("--storage-state", dest="storage_state", help="Playwright auth state for logged-in apps")
     p.add_argument("--tokens", help="JSON of design tokens, flat or nested, with hex values")
     p.add_argument("--limit", type=int, default=14, help="most tags to draw and print")
-    p.add_argument("--review", action="store_true", help="also ask Terra and Argon, citing tags")
+    help_review = "ask the external reviewers, citing tags" if reviewers else "prepare the tagged images for this session to review"
+    p.add_argument("--review", action="store_true", help=help_review)
     p.add_argument("--brief", default="")
     p.add_argument("--json", action="store_true")
     p.add_argument("--out", help="output folder, default eye_out at the git root")
@@ -2198,13 +2154,15 @@ def main():
     p.add_argument("--strikes", type=int, default=4, help="identical hook blocks before letting a human take over")
     p.add_argument("--out")
     args = parser.parse_args()
+    if reviewers and (args.command not in ("review", "ab", "check") or args.command == "check" and not args.review):
+        parser.error("paid review requires review, ab or check --review")
     if MISSING and args.command not in ("gate", "serve"):
         print(f"eye {args.command} could not run under {sys.executable}: {MISSING}\n"
               f"  fix: run {__file__} directly (uv builds its pinned environment), or pip install pillow numpy scipy playwright",
               file=sys.stderr)
         sys.exit(2)
     if args.command == "check":
-        sys.exit(run_check(args))
+        sys.exit(run_check(args, reviewers))
     if args.command == "gate":
         sys.exit(run_gate(args))
     if args.command == "serve":
@@ -2216,16 +2174,22 @@ def main():
         annotate(report, shot, out / "annotated.png")
         report["annotated"] = str(out / "annotated.png")
     elif args.command == "review":
-        report = run_review(args)
+        report = run_review(args, reviewers)
     else:
-        report = run_ab(args)
+        report = run_ab(args, reviewers)
     json.dump(report, sys.stdout, indent=2)
     print()
+    if report.get("review", {}).get("status") == "unavailable":
+        sys.exit(2)
 
 
-if __name__ == "__main__":
+def cli(reviewers=()):
     try:
-        main()
+        main(reviewers)
     except Exception:  # A crash means unverified. It must never read as a design failure.
         traceback.print_exc()
         sys.exit(2)
+
+
+if __name__ == "__main__":
+    cli()

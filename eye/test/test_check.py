@@ -15,12 +15,12 @@ def ok(name, cond, detail=""):
     if not cond: failures.append(f"{name}: {detail}")
     print(("  ok  " if cond else "  FAIL ") + name + (f"  {detail}" if detail and not cond else ""))
 
-def eye(*a, cwd=None, stdin=None, extra=None):
-    return subprocess.run([sys.executable, EYE, *map(str, a)], capture_output=True, text=True, cwd=cwd, input=stdin, env={**env, **(extra or {})})
+def eye(*a, cwd=None, stdin=None, extra=None, script=EYE):
+    return subprocess.run([sys.executable, script, *map(str, a)], capture_output=True, text=True, cwd=cwd, input=stdin, env={**env, **(extra or {})})
 
-def check(page, *a, out=None, cwd=None, extra=None):
+def check(page, *a, out=None, cwd=None, extra=None, script=EYE):
     out = out or tempfile.mkdtemp(dir=SCRATCH)
-    run = eye("check", page, *a, "--limit", "40", "--json", "--out", out, cwd=cwd, extra=extra)
+    run = eye("check", page, *a, "--limit", "40", "--json", "--out", out, cwd=cwd, extra=extra, script=script)
     return run, (json.loads(run.stdout) if run.stdout.strip().startswith("{") else None)
 
 def codes(r, level=None):
@@ -288,7 +288,9 @@ class Mock(BaseHTTPRequestHandler):
 server = HTTPServer(("127.0.0.1", 0), Mock)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}"
-run, r = check(APP / "turn2.html", "--focus", ".filter-bar", "--review", "--brief", "warm", extra={"OPENAI_API_KEY": "t", "GEMINI_API_KEY": "t", "EYE_OPENAI_BASE": base, "EYE_GEMINI_BASE": base})
+paid_script = str(HERE.parent / "eye_paid.py")
+mock_env = {"OPENAI_API_KEY": "t", "GEMINI_API_KEY": "t", "EYE_OPENAI_BASE": base, "EYE_GEMINI_BASE": base}
+run, r = check(APP / "turn2.html", "--focus", ".filter-bar", "--review", "--brief", "warm", extra=mock_env, script=paid_script)
 ok("both models answer and agree on #3", r["findings"][0]["region"] == "#3" and r["findings"][0]["confirmed"], r.get("models"))
 sent = next(b for b in Mock.seen if "input" in b and isinstance(b["input"], list) and b["input"][0].get("role") == "user")
 ok("clean and tagged crops both sent", sum(c["type"] == "input_image" for c in sent["input"][0]["content"]) == 2)
@@ -296,6 +298,11 @@ prompt_text = " ".join(c.get("text", "") for c in sent["input"][0]["content"])
 ok("the owner's design bar goes to the models", "OWNER'S DESIGN BAR" in prompt_text and "unmistakable visual hierarchy" in prompt_text, prompt_text[:200])
 proof_text = Path(r["proof"]["html"]).read_text()
 ok("the proof shows what each model said, pinned to its tag", "What the models said" in proof_text and ">#3<" in proof_text, proof_text[-600:])
+run, r = check(APP / "turn2.html", "--review", extra={**mock_env, "OPENAI_API_KEY": "", "GEMINI_API_KEY": ""}, script=paid_script)
+ok("unavailable paid check keeps a pixel proof and exits 2",
+   r and run.returncode == 2 and r["review"]["status"] == "unavailable" and Path(r["proof"]["png"]).is_file(), run.stderr)
+server.shutdown()
+server.server_close()
 lim_out = tempfile.mkdtemp(dir=SCRATCH)
 run = eye("check", APP / "planted.html", "--limit", "3", "--json", "--out", lim_out)  # check() would append --limit 40
 r = json.loads(run.stdout)

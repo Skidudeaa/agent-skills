@@ -2,12 +2,12 @@
 stay silent, and the model plumbing must survive refusals, outages and position bias."""
 import base64, io, json, os, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from argparse import Namespace
 from pathlib import Path
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent))
 import eye
+import eye_paid
 from PIL import Image
 
 failures, passed = [], 0
@@ -92,16 +92,29 @@ class Mock(BaseHTTPRequestHandler):
 
 server = HTTPServer(("127.0.0.1", 0), Mock)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-eye.OPENAI_BASE = eye.GEMINI_BASE = f"http://127.0.0.1:{server.server_port}"
-os.environ["OPENAI_API_KEY"] = os.environ["GEMINI_API_KEY"] = "test"
+paid_env = {**os.environ,
+            "EYE_OPENAI_BASE": f"http://127.0.0.1:{server.server_port}",
+            "EYE_GEMINI_BASE": f"http://127.0.0.1:{server.server_port}",
+            "OPENAI_API_KEY": "test", "GEMINI_API_KEY": "test",
+            "EYE_OPENAI_MODEL": "gpt-6.1-terra", "EYE_GEMINI_MODEL": "gemini-4-argon"}
+
+def paid(*args, keys=True, expected_exit=0):
+    env = paid_env.copy()
+    if not keys:
+        del env["OPENAI_API_KEY"], env["GEMINI_API_KEY"]
+    run = subprocess.run([sys.executable, str(HERE.parent / "eye_paid.py"), *map(str, args)],
+                         env=env, capture_output=True, text=True, timeout=60)
+    check(f"paid {args[0]} exits {expected_exit}", run.returncode == expected_exit, run.stderr[-300:])
+    return json.loads(run.stdout)
 
 def finding(region, category, severity="med"):
     return {"region": region, "category": category, "severity": severity, "what": "x", "fix": "y"}
-review = Namespace(shot=str(HERE / "bad_2x.png"), ref=str(HERE / "ref_2x.png"), tokens=None, scale=2, brief="calm", out=str(HERE / "out_review"))
+review = ("review", HERE / "bad_2x.png", "--ref", HERE / "ref_2x.png", "--scale", "2",
+          "--brief", "calm", "--out", HERE / "out_review")
 a = json.dumps({"verdict": "v", "findings": [finding("R2", "color"), finding("R9", "spacing", "high")]})
 b = "```json\n" + json.dumps({"verdict": "v", "findings": [finding("R2", "color", "high")]}) + "\n```"
 Mock.mode = {"openai": lambda i: a, "gemini": lambda i: b, "reject_original": True}
-r = eye.run_review(review)
+r = paid(*review)
 f = r["findings"]
 check("400 on original falls back to high", r["models"][0].get("detail") == "high", r["models"][0])
 check("fenced JSON parsed", not r["models"][1].get("error"), r["models"][1])
@@ -111,12 +124,20 @@ sent = [x for x in Mock.log if x[0] == "/v1/responses"][-1][2]["input"][0]["cont
 crop = Image.open(io.BytesIO(base64.b64decode([c for c in sent if c["type"] == "input_image"][1]["image_url"].split(",")[1])))
 check("crops decode and carry both sides of the diff", crop.width > 200, crop.size)
 Mock.mode = {"openai": lambda i: a, "gemini_down": True}
-r = eye.run_review(review)
+r = paid(*review)
 check("one outage leaves the other eye working", any(x["region"] == "R2" for x in r["findings"]) and "503" in r["models"][1]["error"], r["models"][1])
+check("one outage identifies a partial review", r["review"]["status"] == "partial", r["review"])
+r = paid(*review, keys=False, expected_exit=2)
+check("no usable model reports an unavailable review", r["review"]["status"] == "unavailable", r["review"])
+Mock.mode = {"openai": lambda _: "{}", "gemini": lambda _: '{"verdict":"ok","findings":[{}]}'}
+r = paid(*review, expected_exit=2)
+check("malformed replies cannot masquerade as a clean review",
+      r["review"]["status"] == "unavailable" and "findings" not in r and all(m.get("error") for m in r["models"]))
 
+comparison = ("ab", HERE / "ref_1x.png", HERE / "bad_1x.png")
 def ab(openai, gemini):
     Mock.mode = {"openai": openai, "gemini": gemini}
-    return eye.run_ab(Namespace(a=str(HERE / "ref_1x.png"), b=str(HERE / "bad_1x.png"), brief=""))
+    return paid(*comparison)
 
 def fixed(n):
     return lambda i: json.dumps({"winner": n, "why": "z"})
@@ -128,12 +149,13 @@ check("position-biased models give no_call", ab(fixed(2), fixed(2))["verdict"] =
 check("order-stable models give a verdict", ab(prefers_ref, prefers_ref)["verdict"] == "A")
 r = ab(prefers_ref, fixed(2))
 check("biased model is dropped, stable one stands", r["verdict"] == "A" and list(r["stable_models"]) == ["gpt-6.1-terra"], r)
-del os.environ["OPENAI_API_KEY"], os.environ["GEMINI_API_KEY"]
-r = eye.run_ab(Namespace(a=str(HERE / "ref_1x.png"), b=str(HERE / "bad_1x.png"), brief=""))
-check("no keys: no_call, no crash", r["verdict"] == "no_call" and "not set" in r["calls"][0]["error"])
+r = paid(*comparison, keys=False, expected_exit=2)
+check("unavailable A/B models cannot vote", r.get("verdict") is None and r["review"]["status"] == "unavailable", r["review"])
+server.shutdown()
+server.server_close()
 
 huge = Image.new("RGB", (6000, 6000), (10, 20, 30))
-raw = base64.b64decode(eye.png_b64(huge)); w, h = Image.open(io.BytesIO(raw)).size
+raw = base64.b64decode(eye_paid.png_b64(huge)); w, h = Image.open(io.BytesIO(raw)).size
 check("huge frames stay under the patch ceiling", (w // 32 + 1) * (h // 32 + 1) <= 30000, (w, h))
 out = subprocess.run([sys.executable, str(HERE.parent / "eye.py"), "measure", str(HERE / "bad_2x.png"), "--ref", str(HERE / "ref_2x.png"), "--tokens", str(HERE / "tokens.json"), "--scale", "2", "--out", str(HERE / "out_cli")], capture_output=True, text=True)
 check("CLI prints valid JSON", out.returncode == 0 and json.loads(out.stdout)["diff"]["region_count"] > 0, out.stderr[-300:])
