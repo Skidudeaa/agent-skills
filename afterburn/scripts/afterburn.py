@@ -7,9 +7,11 @@ Subcommands:
                 paths cited in prose but never opened, change set, foreign dirty files, callers of
                 changed symbols, untouched definitions beside each hunk.
   revert-check  Two-armed coverage check in a throwaway worktree: run the tests with the change,
-                then with the changed paths restored to <base>. Never touches the user's tree.
-  lint          Validate the last AFTERBURN entry of a record file and compute the scoreboard
-                from it. Exit 1 on any violation.
+                then with the changed paths restored to <base>. --keep holds a path (a test written
+                this session) at its changed state in both arms. Never touches the user's tree.
+  lint          Validate the last AFTERBURN entry of a record file, the **Swing:** verdict included
+                (its branch must exist and its tip must match), and compute the scoreboard from it.
+                --pre-swing accepts a record whose swing is not taken yet. Exit 1 on any violation.
 
 Stdlib only. Python 3.10+.
 """
@@ -552,6 +554,9 @@ def _run(cmd: str, cwd: Path, timeout: int) -> tuple[bool, str]:
     return p.returncode == 0, (p.stdout + p.stderr)[-1500:]
 
 
+TESTPATH_RE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$|Tests?\.swift$")
+
+
 def revert_check(args: argparse.Namespace) -> int:
     found = toplevel(Path(args.repo or os.getcwd()).resolve())
     if found is None:
@@ -559,14 +564,42 @@ def revert_check(args: argparse.Namespace) -> int:
         return 2
     root: Path = found
     base = git(root, "rev-parse", args.base).strip()
-    paths = args.paths or [
+    changed = [
         l.split("\t")[-1] for l in git(root, "diff", "--name-status", base).splitlines() if l
     ] + git(root, "ls-files", "--others", "--exclude-standard").splitlines()
-    paths = [p for p in dict.fromkeys(paths) if p]
+
+    def under(p: str, roots: list[str]) -> bool:
+        return any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots)
+
+    def norm(p: str) -> str:
+        """The repo-relative spelling git prints: `./x`, `x/` and an absolute path under the repo all
+        become `x`. Without this a `--keep ./tests` matches nothing and the test is silently reverted."""
+        q = Path(p).expanduser()
+        if q.is_absolute():
+            try:
+                q = q.resolve().relative_to(root.resolve())
+            except ValueError:
+                return p
+        return os.path.normpath(str(q))
+
+    # --keep: changed paths held at their working-tree state in BOTH arms. A test written this
+    # session must be kept, or arm B loses it with the revert and passes on the old tests alone.
+    keep = [norm(k) for k in args.keep]
+    for k, raw in zip(keep, args.keep):
+        if not any(under(p, [k]) for p in changed):
+            die(f"--keep {raw} matches no changed path, so nothing would be held for it. Changed vs base: {', '.join(changed[:12]) or 'none'}")
+    kept = [p for p in dict.fromkeys(changed) if p and under(p, keep)]
+    # Positional paths select changed FILES. Left as a directory, `pkg` is skipped by arm A's file copy
+    # and checked out whole in arm B, which restores a kept test under it to base.
+    wanted = [norm(a) for a in args.paths]
+    for w, raw in zip(wanted, args.paths):
+        if not any(under(p, [w]) for p in changed):
+            die(f"path {raw} matches no changed path, so reverting it proves nothing. Changed vs base: {', '.join(changed[:12]) or 'none'}")
+    paths = [p for p in dict.fromkeys(changed) if p and (not wanted or under(p, wanted)) and not under(p, keep)]
     if not paths:
         die("no changed paths vs base; nothing to revert")
-    for p in paths:
-        if any(p == l or p.startswith(l.rstrip("/") + "/") for l in args.link):
+    for p in paths + kept:
+        if under(p, [norm(l) for l in args.link]):
             die(f"changed path {p} lies under linked dir; copying into the worktree would write into the real repo")
 
     holder = Path(tempfile.mkdtemp(prefix="afterburn-revert-"))
@@ -578,7 +611,7 @@ def revert_check(args: argparse.Namespace) -> int:
             if src.exists() and not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.symlink_to(src)
-        for p in paths:  # arm A: exact working-tree state of the changed paths
+        for p in paths + kept:  # arm A: exact working-tree state of the changed paths
             src, dst = root / p, wt / p
             if src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -601,17 +634,30 @@ def revert_check(args: argparse.Namespace) -> int:
         shutil.rmtree(holder, ignore_errors=True)
 
     print(f"base {base[:12]}  paths {len(paths)}: {', '.join(paths[:12])}{' ...' if len(paths) > 12 else ''}")
+    if kept:
+        print(f"kept in both arms {len(kept)}: {', '.join(kept[:12])}{' ...' if len(kept) > 12 else ''}")
     print(f"arm A (with change):     {'PASS' if with_ok else 'FAIL'}")
     print(f"arm B (reverted to base): {'PASS' if rev_ok else 'FAIL'}")
     if not with_ok:
         print("VERDICT: INCONCLUSIVE — suite fails with the change in a clean worktree (env-dependent, or broken). Tail:")
         print(with_out)
         return 4
+    # Reverting a test with the source corrupts both verdicts: a discovering runner passes arm B on
+    # the old tests alone (false DOES_NOT_COVER), a command that names the new test file fails arm B
+    # on the missing file (false COVERS).
+    testish = [p for p in paths if TESTPATH_RE.search(p)]
+    note = (f"note: {len(testish)} reverted path(s) look like tests ({', '.join(testish[:4])}). Arm B ran without the "
+            "tests this change added or edited, so this verdict is about the missing tests, not the change. "
+            "Re-run with --keep <those paths>.") if testish else ""
     if rev_ok:
         print("VERDICT: DOES_NOT_COVER — tests pass with the change reverted; 'tests pass' proves nothing about it.")
+        if note:
+            print(note)
         return 3
     print("VERDICT: COVERS — tests fail without the change. Arm B tail:")
     print(rev_out[-600:])
+    if note:
+        print(note)
     return 0
 
 
@@ -646,6 +692,75 @@ def parse_entry(text: str) -> tuple[str, dict[str, list[str]], dict[str, str]]:
 
 def _real(items: list[str]) -> list[str]:
     return [i for i in items if i.lower().strip(" .") not in ("none", "n/a", "")]
+
+
+SWING_NEEDS = {
+    "LANDED": ("class", "number", "branch", "reviewer", "merge"),
+    "DEAD": ("class", "number", "branch", "cause of death"),
+    "BLOCKED": ("class", "blocked by"),
+}
+SWING_HEAD_RE = re.compile(r"^(LANDED|DEAD|BLOCKED|PENDING|none)\b\s*[—-]\s*(\S.*)$")
+SWING_BRANCH_RE = re.compile(r"(afterburn/swing-[\w./-]*\w)\s*@\s*([0-9a-f]{7,40})\b")
+SWING_ARMS_RE = re.compile(r"\bbase\s+(\S.*?)\s*(?:→|->)\s*swing\s+(\S.*)$")
+VALUE_RE = re.compile(r"-?\d+(?:[.,]\d+)*")
+
+
+def _value(arm: str) -> float | None:
+    """The measured value of one arm: its first number. `12 (no change)` and `12` are the same value."""
+    m = VALUE_RE.search(arm)
+    return float(m.group(0).replace(",", "")) if m else None
+
+
+def lint_swing(bullets: dict[str, list[str]], inline: dict[str, str], root: Path, pre_swing: bool) -> tuple[list[str], str]:
+    """(violations, scoreboard line) for the **Swing:** section.
+
+    The verdict is checked against git, not taken on trust: the named branch must exist in `root`
+    and its tip must be the recorded sha. A LANDED number must show two different arms.
+    """
+    head = SWING_HEAD_RE.match(inline.get("Swing", ""))
+    if "Swing" not in bullets or (head and head.group(1) == "PENDING"):
+        if pre_swing:
+            return [], "swing: PENDING — pre-swing lint, not a closing scoreboard"
+        return ["**Swing:** is missing or PENDING — take the swing (Phase 5), or record 'none' with the candidate you rejected"], ""
+    if not head:
+        return [f"**Swing:** needs 'LANDED|DEAD|BLOCKED|none — <the move>': {inline.get('Swing', '')[:90]}"], ""
+    verdict, move = head.group(1), head.group(2)
+    fields: dict[str, str] = {}
+    for b in bullets["Swing"]:
+        key, sep, val = b.partition(":")
+        if sep:
+            fields[key.strip().lower()] = val.strip()
+    if verdict == "none":
+        ok = fields.get("rejected") or fields.get("skipped")
+        return ([] if ok else ["Swing 'none' needs '- rejected: <candidate> — <why>' or '- skipped: <reason>'"]), f"swing: none — {move[:80]}"
+
+    errs = [f"Swing {verdict} lacks '- {k}: …'" for k in SWING_NEEDS[verdict] if not fields.get(k)]
+    number = fields.get("number", "")
+    if number:
+        arms = SWING_ARMS_RE.search(number)
+        if "`" not in number or not arms:
+            errs.append("Swing number needs its command in backticks and both arms: `<command>` — base <n> → swing <n>")
+        else:
+            a, b = _value(arm_a := arms.group(1).strip()), _value(arm_b := arms.group(2).strip())
+            if a is None or b is None:
+                errs.append(f"Swing number needs a measured value in each arm, number first: base {arm_a} → swing {arm_b}")
+            elif verdict == "LANDED" and a == b:
+                errs.append(f"Swing LANDED but the measured value did not move (first number in each arm): base {arm_a} → swing {arm_b}")
+    where = ""
+    if fields.get("branch"):
+        bm = SWING_BRANCH_RE.search(fields["branch"])
+        if not bm:
+            errs.append("Swing branch needs 'afterburn/swing-<slug> @ <sha>'")
+        else:
+            name, sha = bm.group(1), bm.group(2)
+            where = f" {name} @ {sha}"
+            tip = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"refs/heads/{name}"],
+                                 capture_output=True, text=True).stdout.strip()
+            if not tip:
+                errs.append(f"Swing branch {name} does not exist in {root}")
+            elif not tip.startswith(sha):
+                errs.append(f"Swing branch {name} tip is {tip[:12]}, record says {sha}")
+    return errs, f"swing: {verdict}{where} — {move[:80]}"
 
 
 def lint(args: argparse.Namespace) -> int:
@@ -737,6 +852,9 @@ def lint(args: argparse.Namespace) -> int:
                 if re.search(rf"\b{w}\b", low_line):
                     errs.append(f"hedge '{w}' (verify it or tag UNVERIFIED): {line.strip()[:90]}")
 
+    swing_errs, swing_line = lint_swing(bullets, inline, root, args.pre_swing)
+    errs.extend(swing_errs)
+
     findings = len(fixed) + len(high) + len(low)
     if findings < 12:
         print(f"note: {findings} findings < 12 floor — the **Searched:** ledger must account for the shortfall", file=sys.stderr)
@@ -747,6 +865,7 @@ def lint(args: argparse.Namespace) -> int:
         return 1
     print(f"claims: {len(audit)} audited / {weakened} weakened / {falsec} false")
     print(f"findings: {findings} | fixed: {len(fixed)} | open-high: {len(high)} | open-low: {len(low)}")
+    print(swing_line)
     return 0
 
 
@@ -767,10 +886,14 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--repo")
     r.add_argument("--link", action="append", default=[], help="repo-relative dir to symlink in (e.g. .venv, node_modules)")
     r.add_argument("--timeout", type=int, default=600)
+    r.add_argument("--keep", action="append", default=[],
+                   help="changed path or dir held at its working-tree state in both arms (a test written this session)")
     r.add_argument("paths", nargs="*", help="paths to revert (default: all changed vs base + untracked)")
     l = sub.add_parser("lint", help="validate the last AFTERBURN entry and compute the scoreboard")
     l.add_argument("record")
-    l.add_argument("--repo", help="root for resolving file:line refs (default: record's git toplevel)")
+    l.add_argument("--repo", help="root for resolving file:line refs and the swing branch (default: record's git toplevel)")
+    l.add_argument("--pre-swing", action="store_true",
+                   help="Phase 4 lint: accept a record with no **Swing:** verdict yet; the scoreboard says PENDING")
     a = ap.parse_args(argv)
     return {"brief": brief, "revert-check": revert_check, "lint": lint}[a.cmd](a)
 

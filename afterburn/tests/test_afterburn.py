@@ -290,6 +290,72 @@ class RevertCheckTests(Base):
         self.assertIn("DOES_NOT_COVER", out.stdout)
         self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
 
+    def test_keep_holds_a_new_test_in_both_arms(self) -> None:
+        # A test written in the session is untracked. Reverted with everything else, it vanishes from
+        # arm B and the old tests pass alone: a false DOES_NOT_COVER. --keep holds it in both arms.
+        repo = self.make(covered=False)
+        repo.write("test_new.py", "from m import f\ndef test_f():\n    assert f() == 2\n")
+        cmd = (f"{sys.executable} -c \"import glob, importlib; "
+               "[importlib.import_module(n[:-3]).test_f() for n in sorted(glob.glob('test_*.py'))]\"")
+        blind = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd)
+        self.assertEqual(blind.returncode, 3, blind.stdout + blind.stderr)
+        self.assertIn("look like tests (test_new.py)", blind.stdout)
+        kept = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", "test_new.py")
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertIn("kept in both arms 1: test_new.py", kept.stdout)
+        self.assertIn("VERDICT: COVERS", kept.stdout)
+        self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+        self.assertTrue((repo.root / "test_new.py").is_file())
+
+    def test_keep_matches_any_spelling_of_the_path_and_refuses_a_miss(self) -> None:
+        # git prints `test_new.py`. `./test_new.py`, an absolute path and a positional `./m.py` must
+        # mean the same file, or the kept test is silently reverted and the verdict flips.
+        repo = self.make(covered=False)
+        repo.write("test_new.py", "from m import f\ndef test_f():\n    assert f() == 2\n")
+        cmd = (f"{sys.executable} -c \"import glob, importlib; "
+               "[importlib.import_module(n[:-3]).test_f() for n in sorted(glob.glob('test_*.py'))]\"")
+        for spelling in ("./test_new.py", str(repo.root / "test_new.py")):
+            out = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", spelling, "./m.py")
+            self.assertEqual(out.returncode, 0, spelling + "\n" + out.stdout + out.stderr)
+            self.assertIn("kept in both arms 1: test_new.py", out.stdout)
+            self.assertIn("paths 1: m.py", out.stdout)
+        miss = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", "test_nwe.py")
+        self.assertEqual(miss.returncode, 2, miss.stdout + miss.stderr)
+        self.assertIn("--keep test_nwe.py matches no changed path", miss.stderr)
+        miss = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "test_m.py")
+        self.assertEqual(miss.returncode, 2, miss.stdout + miss.stderr)
+        self.assertIn("path test_m.py matches no changed path", miss.stderr)
+        self.assertEqual(len(repo.git("worktree", "list").splitlines()), 1)
+
+    def test_positional_directory_does_not_overwrite_a_kept_test(self) -> None:
+        # Source and test both edited and committed since base. `--keep pkg/test_m.py pkg` used to
+        # revert the directory whole, restoring the kept test to base: a false DOES_NOT_COVER.
+        repo = Repo(self.dir / "repo")
+        repo.write("pkg/m.py", "def f():\n    return 1\n")
+        repo.write("pkg/test_m.py", "from m import f\ndef test_f():\n    assert callable(f)\n")
+        base = repo.commit("init")
+        repo.write("pkg/m.py", "def f():\n    return 2\n")
+        repo.write("pkg/test_m.py", "from m import f\ndef test_f():\n    assert f() == 2\n")
+        repo.commit("change and its test")
+        cmd = f"cd pkg && {sys.executable} -c 'import test_m; test_m.test_f()'"
+        out = run("revert-check", "--repo", str(repo.root), "--base", base, "--test", cmd, "--keep", "pkg/test_m.py", "pkg")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("paths 1: pkg/m.py", out.stdout)
+        self.assertIn("kept in both arms 1: pkg/test_m.py", out.stdout)
+
+    def test_reverted_test_file_is_flagged_on_covers_too(self) -> None:
+        # The new test does not exercise the change, but the command names its file: arm B fails on
+        # the missing file and reads COVERS. The note says so; --keep gives the true verdict.
+        repo = self.make(covered=False)
+        repo.write("test_new.py", "from m import f\ndef test_f():\n    assert callable(f)\n")
+        cmd = f"{sys.executable} -c 'import test_new; test_new.test_f()'"
+        blind = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd)
+        self.assertEqual(blind.returncode, 0, blind.stdout + blind.stderr)
+        self.assertIn("look like tests (test_new.py)", blind.stdout)
+        kept = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", cmd, "--keep", "test_new.py")
+        self.assertEqual(kept.returncode, 3, kept.stdout + kept.stderr)
+        self.assertNotIn("look like tests", kept.stdout)
+
     def test_link_guard(self) -> None:
         repo = self.make(covered=True)
         out = run("revert-check", "--repo", str(repo.root), "--base", "HEAD", "--test", "true", "--link", "m.py")
@@ -320,6 +386,22 @@ GOOD = """\
 - ledger rounding was a dead end: banker's rounding is upstream
 **Searched:** calc.py, use.py, git grep total_cost, test suite
 **Next most likely failure:** retry storm doubles totals when the queue replays
+**Swing:** none — three unrelated one-offs, no class
+- rejected: make the queue idempotent — one instance, tracked by the HIGH item
+"""
+
+SWING_NONE = """\
+**Swing:** none — three unrelated one-offs, no class
+- rejected: make the queue idempotent — one instance, tracked by the HIGH item
+"""
+
+SWING_LANDED = """\
+**Swing:** LANDED — the queue owns idempotency and calc stops deduping
+- class: retry handling split across two layers — the HIGH item and the LOW item
+- number: retried orders that double, `python3 probe.py` — base 4 of 9 → swing 0 of 9
+- branch: afterburn/swing-queue @ {tip} — 2 files changed, 40 insertions(+), 61 deletions(-) — suite green, revert-check COVERS on queue.py
+- reviewer: replay after a crash mid-write — failed, the idempotency key is written first
+- merge: `git merge --no-ff afterburn/swing-queue`
 """
 
 
@@ -330,10 +412,10 @@ class LintTests(Base):
         self.repo.write("calc.py", "a\nb\n")
         self.sha = self.repo.commit("init")
 
-    def lint(self, body: str) -> subprocess.CompletedProcess[str]:
+    def lint(self, body: str, *flags: str) -> subprocess.CompletedProcess[str]:
         p = self.repo.root / "AFTERBURN.md"
         p.write_text(body)
-        return run("lint", str(p))
+        return run("lint", str(p), *flags)
 
     def test_good_record_scoreboard(self) -> None:
         out = self.lint(GOOD.format(sha=self.sha[:10]))
@@ -341,6 +423,7 @@ class LintTests(Base):
         self.assertEqual(out.stdout.splitlines(), [
             "claims: 2 audited / 1 weakened / 0 false",
             "findings: 3 | fixed: 1 | open-high: 1 | open-low: 1",
+            "swing: none — three unrelated one-offs, no class",
         ])
         self.assertIn("< 12 floor", out.stderr)
 
@@ -377,6 +460,42 @@ class LintTests(Base):
         fixed = gap.replace("doubles twice on retry", "interpretation B unbuilt: doubles twice on retry")
         self.assertEqual(self.lint(fixed).returncode, 0, self.lint(fixed).stderr)
         self.assertViolation(good.replace("**Dumped context:**\n", ""), "missing section **Dumped context:**")
+
+    def test_swing_is_required_at_close_and_pending_before_it(self) -> None:
+        good = GOOD.format(sha=self.sha)
+        bare = good.replace(SWING_NONE, "")
+        self.assertViolation(bare, "**Swing:** is missing or PENDING")
+        self.assertViolation(bare + "**Swing:** PENDING — queue idempotency\n", "**Swing:** is missing or PENDING")
+        pre = self.lint(bare, "--pre-swing")
+        self.assertEqual(pre.returncode, 0, pre.stderr)
+        self.assertEqual(pre.stdout.splitlines()[-1], "swing: PENDING — pre-swing lint, not a closing scoreboard")
+        self.assertViolation(good.replace("**Swing:** none —", "**Swing:** maybe later —"), "needs 'LANDED|DEAD|BLOCKED|none")
+        self.assertViolation(good.replace("- rejected: make the queue idempotent — one instance, tracked by the HIGH item\n", ""),
+                             "needs '- rejected:")
+
+    def test_swing_verdict_is_checked_against_git(self) -> None:
+        self.repo.git("branch", "afterburn/swing-queue")
+        tip = self.sha[:10]
+        landed = GOOD.format(sha=self.sha).replace(SWING_NONE, SWING_LANDED.format(tip=tip))
+        out = self.lint(landed)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines()[-1],
+                         f"swing: LANDED afterburn/swing-queue @ {tip} — the queue owns idempotency and calc stops deduping")
+        self.assertViolation(landed.replace(f"@ {tip}", "@ deadbeef00"), "tip is")
+        self.assertViolation(landed.replace("swing-queue @", "swing-ghost @"), "does not exist")
+        self.assertViolation(landed.replace("swing 0 of 9", "swing 4 of 9"), "did not move")
+        self.assertViolation(landed.replace("swing 0 of 9", "swing 4 of 9 after the rewrite"), "did not move")
+        self.assertViolation(landed.replace("base 4 of 9 → swing 0 of 9", "base red → swing green"), "measured value in each arm")
+        self.assertViolation(landed.replace("`python3 probe.py` — base 4 of 9 → swing 0 of 9", "it got better"), "both arms")
+        self.assertViolation(landed.replace("- reviewer: replay after a crash mid-write — failed, the idempotency key is written first\n", ""),
+                             "lacks '- reviewer")
+        dead = landed.replace("**Swing:** LANDED", "**Swing:** DEAD").replace("swing 0 of 9", "swing 4 of 9")
+        self.assertViolation(dead, "lacks '- cause of death")
+        dead = dead.replace("- merge: `git merge --no-ff afterburn/swing-queue`", "- cause of death: the doubling is upstream of the queue; rules out any fix below it")
+        self.assertEqual(self.lint(dead).returncode, 0, self.lint(dead).stderr)
+        blocked = GOOD.format(sha=self.sha).replace(SWING_NONE, "**Swing:** BLOCKED — the queue owns idempotency\n- class: retry handling split across two layers\n")
+        self.assertViolation(blocked, "lacks '- blocked by")
+        self.assertEqual(self.lint(blocked + "- blocked by: the number needs the live order table — next step: export 9 retried orders to a fixture\n").returncode, 0)
 
     def test_quoted_claims_and_unverified_are_exempt(self) -> None:
         good = GOOD.format(sha=self.sha).replace(

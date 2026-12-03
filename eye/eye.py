@@ -850,8 +850,9 @@ SURVEY_JS = r"""({focus, cap}) => {
   // Range rects report lines an overflow box has cut away, so content is measured only inside the boxes that clip it.
   // Only the containing-block chain clips: an absolute box escapes every unpositioned ancestor, a fixed box every
   // ancestor short of a transform/filter/contain, so a menu or toast inside an overflow:hidden card still paints.
+  // A display:contents element makes no box, so its overflow clips nothing (its 0x0 rect would clip everything away).
   const clipBy = (a, o, v) => { const cx = /hidden|clip|auto|scroll/.test(o.overflowX), cy = /hidden|clip|auto|scroll/.test(o.overflowY);
-    if (!cx && !cy) return v;
+    if ((!cx && !cy) || o.display === 'contents') return v;
     const b = a.getBoundingClientRect(), l = b.left + (parseFloat(o.borderLeftWidth) || 0), t = b.top + (parseFloat(o.borderTopWidth) || 0);
     if (cx) v = [Math.max(v[0], l), v[1], Math.min(v[2], l + a.clientWidth), v[3]];
     if (cy) v = [v[0], Math.max(v[1], t), v[2], Math.min(v[3], t + a.clientHeight)];

@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>boxless wrapper</title>
+<style>body{margin:0;background:#101214;color:#e8e8e8;font:15px/1.4 system-ui,sans-serif}
+/* display:contents makes no box: this overflow clips nothing and this fill and border paint nothing */
+.shell{display:contents;overflow:hidden;background:#1c2024;border:1px solid #444}
+#panel{background:#16191c;border:1px solid #3a4046;padding:24px;width:420px}
+#panel h2{margin:0 0 8px;font-size:18px}
+#panel .dim{color:#3c4044}
+</style>
+<div class="shell"><section id="panel"><h2>Boxless wrapper</h2><p>Readable line.</p><p class="dim">Dim line that must be caught.</p></section></div>

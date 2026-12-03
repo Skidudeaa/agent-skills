@@ -2,6 +2,9 @@ Cold-read: 2026-11-03, sonnet, 22 claims checked (5 wrong), 2 harmful, diff 7e81
 
 # afterburn skill v2: handoff, 2026-11-03
 
+**2026-11-10: 3.0.0 sits on top of everything below (see "3.0.0" at the end). It has not run on a
+real task. The cold-read stamp above covers 7e81ebd only, not the 3.0.0 section.**
+
 Status: **2.4.0 (brief lists neighbours; cap-value hunt line), after one acceptance run of 2.3.0
 that missed the target (see "Run 1").** Source of truth is
 `~/agent-skills/afterburn/` (GitHub `Skidudeaa/agent-skills`). Commits: `3564ce2` v2, `efbba0d` 2.1.0,
@@ -173,3 +176,100 @@ shows; the next lever is a Phase 0 rule that every number in the done-claim expl
 - `~/.claude` `a8b26b3` (Mac only, local, no remote): tracks the `skills/afterburn` symlink only.
 - Pre-move copy of the skill folder:
   `~/.local/share/agent-skills/replaced/20261103T084743Z/Users/thomasamosson/.claude/skills/afterburn`.
+
+## 3.0.0 (2026-11-10, written in a claude.ai cloud session, landed by PR from branch `afterburn-3.0`)
+
+Asked for: "spice up afterburn", "reckless freedom to achieve greatness". Built on 2.4.0.
+
+**What changed**
+
+- Rule 4: the fix gate is proof, not size. The five-minute cap and "no behavior change a caller could
+  notice" are gone. A fix lands when a test fails without it and passes with it. Every open item names
+  its blocker.
+- Rule 7: the absolute lines are what git cannot undo (push, production, live data, foreign dirty files,
+  other machines, editing the linter or a test to pass). Rule 8: contract changes (public interface,
+  deleted feature, clinical meaning) happen only on the swing branch.
+- Phase 3 names the class (two or more findings, one root). Phase 5, new: one structural swing at the
+  top class in a worktree on a local `afterburn/swing-<slug>` branch, with a number measured on base and
+  swing, a fresh-context reviewer told only to break it, and a verdict LANDED / DEAD / BLOCKED. The agent
+  never merges it. `--no-swing` in the arguments skips it.
+- The record is written and linted before the swing (`lint --pre-swing`), so a swing that eats the
+  context cannot take the record with it. The closing lint requires a **Swing:** section.
+- Script: `revert-check --keep <path>` holds a changed path in both arms; `lint` checks **Swing:**
+  against git (branch exists, tip equals the recorded sha, number has a backticked command and two arms,
+  a LANDED number must differ between arms) and prints it as the third scoreboard line.
+
+**Found while building it (both are in 2.4.0 too)**
+
+- `revert-check` with default paths reverts test files along with the source. Under a discovering
+  runner, a test written in the session vanishes from arm B and the old tests pass: false
+  `DOES_NOT_COVER`. Under a command that names the new test file, arm B fails on the missing file:
+  false `COVERS`, even when the test never exercises the change. Both reproduced; tests
+  `test_keep_holds_a_new_test_in_both_arms` and `test_reverted_test_file_is_flagged_on_covers_too`.
+  3.0.0 prints a note on either verdict and SKILL.md tells the model to `--keep` the tests. The exit
+  codes are unchanged. Stricter option, not taken: exit 2 when a test-looking path is among the reverted
+  paths and neither `--keep` nor an explicit opt-out is given.
+- The test command runs under `sh`: `${PIPESTATUS[0]}` in `--test` gives INCONCLUSIVE ("Bad
+  substitution"). SKILL.md now says so.
+
+**Verified, and how**
+
+- 24 tests pass (`python3 -m unittest discover -s afterburn/tests`, Linux, Python 3.13). The cloud
+  session has no macOS; the Mac run is owed.
+- The new tests fail against the 2.4.0 script: `revert-check --base 7a986a5 --keep afterburn/tests`
+  (docs kept too, so only `afterburn.py` reverts) gave COVERS: arm B ran 24 tests, 7 failed.
+- Codex review on PR #1 found that `--keep ./test_new.py` and an absolute path matched nothing, so the
+  test was silently reverted (reproduced: DOES_NOT_COVER where `--keep test_new.py` gave COVERS). Fixed
+  in the PR's second commit: `--keep`, positional paths and the `--link` guard are normalized to git's
+  repo-relative spelling, and a `--keep` that matches no changed path exits 2. Test
+  `test_keep_matches_any_spelling_of_the_path_and_refuses_a_miss` fails against the first commit.
+- Copilot review on PR #1 found two more, both reproduced and fixed in the third commit:
+  - `--keep pkg/test_m.py pkg` left the directory `pkg` in the revert list. Arm B checked it out whole
+    and restored the kept test to base (DOES_NOT_COVER where naming `pkg/m.py` gave COVERS). Positional
+    paths now select the changed files under them, and a positional path that matches no changed path
+    exits 2. This also fixes a 2.4.0 gap: arm A copied files only, so a positional directory with
+    uncommitted edits was never copied in. Test `test_positional_directory_does_not_overwrite_a_kept_test`.
+  - The LANDED check compared whole arm strings, so `base 12 → swing 12 (no change)` passed. It now
+    compares the first number in each arm and rejects an arm with no number.
+- One end-to-end walk of the documented commands in a toy repo: pre-swing lint prints PENDING; the
+  closing lint fails without **Swing:**; the seed step leaves a foreign dirty file out of the swing;
+  `revert-check --repo <swing worktree> --keep` gives COVERS; `git worktree remove --force` keeps the
+  branch; the closing lint confirms the branch tip; the working tree and its branch are untouched.
+
+**Not verified**
+
+- No real session has run 3.0.0. Nobody has seen a model choose a target, pick a number, or kill a
+  swing. The verdict rules are untested prose.
+- Phase 5 under Redline hooks (tripwire, cage): `git worktree add`, commits on a second branch and
+  `git worktree remove --force` have not been tried against them.
+- The seed step (`git diff --binary HEAD -- <paths> | git apply --index`) was run on one modified text
+  file plus one untracked file. Renames, deletions and binary files are untried.
+- Codex and Gemini load this skill through the same links. Their handling of "spawn one fresh-context
+  reviewer" is unknown.
+- "The number moved" compares the first number in each arm. `base 3 of 9 → swing 3 of 4` is rejected
+  as unmoved, and a LANDED record has to lead each arm with the value that changed. The linter cannot
+  tell whether the command was run or whether the number measures the right thing.
+
+**Decisions, with what was rejected**
+
+- The agent never merges a swing. Rejected: merge on LANDED. The working tree can hold uncommitted task
+  work and foreign dirty files, and contract breaks belong to the owner.
+- The swing is on by default. Rejected: opt-in flag. The request was for more reach, and `--no-swing`
+  costs one word.
+- `--keep` is a new flag. Rejected: changing what positional paths mean (it would pull foreign dirty
+  files into arm A for existing callers), and auto-keeping test-looking paths (a filename heuristic
+  would decide a verdict).
+- `--pre-swing` is a flag on the Phase 4 lint. Rejected: making **Swing:** optional (nothing would then
+  force a verdict to be recorded).
+
+**Acceptance is now confounded.** "Run 1" above says the next step is rerunning the preregistered
+snapshot on 2.4.0. That rerun is not recorded here, and 3.0.0 changes the skill under it. To keep it
+comparable, run the snapshot with `/afterburn --no-swing`: Phase 2 is byte-identical to 2.4.0, and the
+remaining difference is Rule 4 (more fixes attempted). Grade the hunt on the record as before. A
+separate first run with the swing on is the acceptance test for Phase 5; pick the repo and write down
+what a good target would be before launching it.
+
+**claude.ai copy.** On 2026-11-10 its `SKILL.md` was replaced with a 3.0 draft written against 2.3.0:
+no `--keep`, no `--pre-swing`, no neighbours line, and it tells the model the linter does not check
+**Swing:**. The repo text supersedes it. Its `scripts/` are 2.3.0. Re-upload `SKILL.md` and `scripts/`
+from the repo, then run the item 7 diff.

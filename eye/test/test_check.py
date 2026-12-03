@@ -302,6 +302,12 @@ r = json.loads(run.stdout)
 proof_text = Path(r["proof"]["html"]).read_text()
 ok("flags beyond --limit are still listed in the proof", "not tagged (over --limit)" in proof_text, r["notes"])
 
+print("a display:contents wrapper has no box: it clips nothing and is no surface")
+run, r = check(APP / "contents_clip.html", "--focus", "#panel")
+ok("content under a display:contents wrapper with overflow:hidden is measured", bool(r) and len(r["rows"]) > 0, (run.stderr or run.stdout)[-300:])
+ok("its dim line fails contrast", bool(r) and "LOW_CONTRAST" in codes(r, "FAIL"), codes(r) if r else "no result")
+ok("and nothing inside it reads as CLIPPED or OVERFLOW", bool(r) and len(r["rows"]) > 0 and not {"CLIPPED", "OVERFLOW"} & set(codes(r)), codes(r) if r else "no result")
+
 shutil.rmtree(SCRATCH, ignore_errors=True)
 print(f"\n{passed} passed, {len(failures)} failed")
 for f in failures: print("  -", f)

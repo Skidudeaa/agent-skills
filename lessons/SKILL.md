@@ -115,7 +115,6 @@ Top-tier rules are inlined in `~/.claude/CLAUDE.md`; this is the complete catalo
 - Reference documents land as FILES IN THE REPO (same turn, cite the path), not only as hosted artifact links.
 - "Review this plan" means judge the SUBSTANCE against the codebase — scaffolding defects are a footnote.
 - An approved plan executes END-TO-END in one session — pause only at gates whose inputs only the owner holds.
-- Flagging an optimization and asking for a ruling is stalling when the answer is obvious — and verify the premise behind your hesitation (read the artifact's own header).
 - After shipping user-facing features, update README/docs/changelog in the same session.
 - When the user is out of time, stop feature work and write a handoff capturing state, gotchas, next steps.
 - A focus/priority ruling is not scope-narrowing — picking a front does not license dropping the other workstreams.
@@ -156,3 +155,25 @@ Top-tier rules are inlined in `~/.claude/CLAUDE.md`; this is the complete catalo
 - When two owner rules collide (e.g. never `#000000` vs >= 10 dE between surfaces), show the measured options and let the owner pick; never silently break one.
 - Test a finished handoff with `/cold-read` before calling it done; checking its numbers is not enough, the gaps are in procedures and in state that moves within minutes (somaNotes 2026-11-03).
 - Before "fixing" a value that contradicts a rule (a port, a path, a flag), grep every consumer for the established convention first: in somaNotes, tests default to 8080 because they run against production on purpose, and only the start-a-server-on-8080 hints were wrong.
+- Count a test suite's cases per INPUT PATH before trusting it as coverage: the ddx attack suite had 60 cases and 0 pasted ones, so a reader that skipped every paste stayed green (somaNotes 2026-11-09).
+- Before reading a harness's pass/fail, check the gate ids it printed against the ones you expected: a run can pick a different gate set from an argument's NAME and a broken checkout, and still exit 0 (somaNotes 2026-11-09).
+- A score against what the user saved is anchored on whichever system wrote their starting text: before ranking a rival on it, add a measure that does not read the saved result (somaNotes 2026-11-23, one-call amend writer).
+- A field on a stream or in a stored record is not a screen: before telling the user something "is listed", grep the client for a reader of that field and look at the page (2026-11-24: `unmatched_fragments` was stored for eleven weeks and drawn nowhere).
+- A fix to a live path gets its own independent review before it deploys, and a live look after: on 2026-11-24 the review caught my fix splitting a problem at a `PLAN:` label, and the first browser look caught three ranking faults no test had.
+- Lifting a fill that sits under text dims that text: reach a surface step by darkening the ground or sharing the fill, and let the measuring tool compare text contrast before/after. (2026-11-24)
+- A CSS custom property that aliases another (`--a: var(--b)`) resolves where it is DECLARED: remapping `--b` on a descendant does not reach `--a`. Re-declare the alias in the zone or set the property directly. (2026-11-24)
+- A scratch script named like a stdlib module (`html.py`, `json.py`) shadows it for every tool that puts that directory on sys.path. Never name scratch scripts after stdlib modules. (2026-11-24)
+- A detached async chain started in one REPL script cannot make new tool calls after that script returns: await long multi-step work inside the script, or start ONE long command. (2026-11-24)
+- On a branch other sessions deploy, a commit ships at THEIR next deploy: work that needs the owner's go lives on a side branch (worktree commit) until he says so. (2026-11-24)
+- A measuring tool's exit 0 with zero rows measured is a false pass: read the row count before trusting a PASS. (2026-11-24)
+- Count leftover defects in the state the user works in (pending items on screen), not the state the last run happened to use; say which state every count came from. (2026-11-24)
+- A wait loop that uses `pgrep -f <command text>` matches its own shell when that text is in the loop's command line and never ends: wait on a PID or a done-file. (2026-11-25)
+- A check that passes alone and fails under load with the SAME values every time is reading a different state, not noise: sample the value over time (and list running animations) before calling it a flake. (2026-11-25)
+- Before a frontend deploy run the whole JS test suite, not the files named after the page you changed. (2026-11-25)
+- `node --test --test-timeout` also limits each FILE: a file whose tests all pass but whose total runs past it is `cancelled`, with `# fail 0` and exit 1. Read `# cancelled`, and share one browser page across cases before adding a launch per case. (2026-11-25)
+- A contrast number needs the settled surface and painted pixels: an animation can replace a background for seconds, and a gradient (`background-image`) is invisible to computed `background-color`. Measure after animations end and cross-check the mode pixel behind the text. (2026-11-25)
+- When the mock account lacks the data a live-page look needs, answer only that API from the hermetic test harness by route interception and keep HTML, CSS and JS from the deployed process; do not create data on production for a look. (2026-11-25)
+- A surface ladder set by fixed percentages must be modelled against ink contrast as well as step size, on every polarity: on a light theme the same percentage lands a mid-tone no ink can reach, and lightening only the card collapses the wells inside it. Try candidates by injected CSS on the live page before editing. (2026-11-26)
+- To re-derive a theme token for one page (CSS), keep the theme value under a second name on the element that receives it and re-declare the token on its children: a custom property cannot read its own inherited value. Then assert on every text run in a browser test, not on a list of selectors, because each page state renders labels the others do not.
+- Files under `data/` are served from the dev tree with no deploy: the What's New feed is loaded on the first request after a restart and cached in-process for an hour (`services/changelog_service.py`). Write a feed entry into the WORKING file only after its change is deployed; keep it staged or in scratch until then, and do not curl the feed in between (that request is what caches it).
+- Before promising to read something back from logs or a table later, grep that a line or row records it; a promised follow-up with no telemetry behind it is a claim you cannot keep (2026-12-01).
