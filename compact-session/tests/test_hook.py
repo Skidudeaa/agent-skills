@@ -10,6 +10,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from hook import handle
 from hook import resume_context
+from hook import unbound_context
 
 
 class HookTests(unittest.TestCase):
@@ -129,6 +130,11 @@ class HookTests(unittest.TestCase):
         for source in ("startup", "resume"):
             other = self.call("claude", "NONE", "SessionStart", source=source)
             self.assertNotIn("No compact-session", other["hookSpecificOutput"]["additionalContext"])
+        cleared = self.call("claude", "NEW", "SessionStart", source="clear")
+        self.assertIn("--session-id claude:NEW", cleared["hookSpecificOutput"]["additionalContext"])
+        slow = lambda cwd, *args, timeout=1: None if args[0] == "status" else "true"
+        with patch("hook.git", side_effect=slow):
+            self.assertIn("git status did not finish", unbound_context(self.root))
         bound = self.save("bound", "claude:NONE", 1)
         covered = self.call("claude", "NONE", "SessionStart", source="compact")
         context = covered["hookSpecificOutput"]["additionalContext"]

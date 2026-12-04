@@ -2,21 +2,21 @@
 
 Use these when the same conversation should recover its checkpoint across native compaction or resume. A project can use the skill entirely by path. A new chat, a different host, or a capture made without a session ID can resume from the exact `state.md` path printed by capture.
 
-Merge the relevant entries into the project's existing configuration. The commands below use the personal skill locations installed by this repository on macOS or Linux. Substitute an absolute path to `scripts/hook.py` for another installation. Each host runs only its own project configuration.
+Merge the relevant entries into the project's existing configuration. The commands below use the personal skill locations installed by this repository on macOS or Linux. Substitute an absolute path to `scripts/hook.py` for another installation. Each host runs only its own project configuration. Each command exits 0 when `hook.py` is missing: `python3` exits 2 on a missing file, and on Claude Code a `PreCompact` exit 2 blocks compaction, so a skill link left dangling by a checkout without `compact-session/` would otherwise block every compaction. The links point into the repository's working tree, so a saved edit to `hook.py` is live for the next session before any test or commit.
 
 ## Claude Code
 
-In `.claude/settings.local.json` for a personal project setting, `.claude/settings.json` for a shared one, or `~/.claude/settings.json` for every project, merge these entries. Review the configured commands with `/hooks`. `SessionStart` reports the runtime ID at startup and reintroduces the matching path after resume or compaction. When no checkpoint covers a compaction, it instead reports the branch, HEAD and up to 20 changed paths at the cut so the native summary's file claims can be checked. `PreCompact` observes both manual and automatic compaction. [Claude Code hooks](https://code.claude.com/docs/en/hooks#sessionstart)
+In `.claude/settings.local.json` for a personal project setting, `.claude/settings.json` for a shared one, or `~/.claude/settings.json` for every project, merge these entries. `/hooks` is a read-only browser; add or remove entries in the JSON file. `SessionStart` reports the runtime ID at startup, after `/clear` and in a forked session, and reintroduces the matching path after resume or compaction. When no checkpoint covers a compaction, it instead reports the branch, HEAD and up to 20 changed paths, read right after compaction, so the native summary's file claims can be checked. `PreCompact` observes both manual and automatic compaction. [Claude Code hooks](https://code.claude.com/docs/en/hooks#sessionstart)
 
 ```json
 {
   "hooks": {
     "SessionStart": [{
-      "matcher": "^(startup|compact|resume)$",
-      "hooks": [{"type": "command", "command": "python3 \"$HOME/.claude/skills/compact-session/scripts/hook.py\" claude", "timeout": 5}]
+      "matcher": "^(startup|clear|fork|compact|resume)$",
+      "hooks": [{"type": "command", "command": "f=\"$HOME/.claude/skills/compact-session/scripts/hook.py\"; [ ! -f \"$f\" ] || python3 \"$f\" claude", "timeout": 5}]
     }],
     "PreCompact": [{
-      "hooks": [{"type": "command", "command": "python3 \"$HOME/.claude/skills/compact-session/scripts/hook.py\" claude", "timeout": 5}]
+      "hooks": [{"type": "command", "command": "f=\"$HOME/.claude/skills/compact-session/scripts/hook.py\"; [ ! -f \"$f\" ] || python3 \"$f\" claude", "timeout": 5}]
     }]
   }
 }
@@ -24,17 +24,17 @@ In `.claude/settings.local.json` for a personal project setting, `.claude/settin
 
 ## Codex
 
-In `.codex/hooks.json` in a trusted project, merge these entries. Use `/hooks` to review and trust the new definition. A local root session receives `SessionStart` with source `compact` before the next model request, including after automatic compaction. [Codex hooks](https://developers.openai.com/codex/hooks)
+In `.codex/hooks.json` in a trusted project, or the user-level `~/.codex/hooks.json`, merge these entries into any existing ones. Use `/hooks` to review and trust the new definition; trust is recorded under `[hooks.state]` in `~/.codex/config.toml`. A local root session receives `SessionStart` with source `compact` before the next model request, including after automatic compaction. [Codex hooks](https://developers.openai.com/codex/hooks)
 
 ```json
 {
   "hooks": {
     "SessionStart": [{
-      "matcher": "^(startup|compact|resume)$",
-      "hooks": [{"type": "command", "command": "python3 \"$HOME/.codex/skills/compact-session/scripts/hook.py\" codex", "timeout": 5}]
+      "matcher": "^(startup|clear|fork|compact|resume)$",
+      "hooks": [{"type": "command", "command": "f=\"$HOME/.codex/skills/compact-session/scripts/hook.py\"; [ ! -f \"$f\" ] || python3 \"$f\" codex", "timeout": 5}]
     }],
     "PreCompact": [{
-      "hooks": [{"type": "command", "command": "python3 \"$HOME/.codex/skills/compact-session/scripts/hook.py\" codex", "timeout": 5}]
+      "hooks": [{"type": "command", "command": "f=\"$HOME/.codex/skills/compact-session/scripts/hook.py\"; [ ! -f \"$f\" ] || python3 \"$f\" codex", "timeout": 5}]
     }]
   }
 }
@@ -47,7 +47,7 @@ In `.agents/hooks.json`, merge this named hook for the App, CLI or IDE. `Session
 ```json
 {
   "compact-session": {
-    "SessionStart": [{"type": "command", "command": "python3 \"$HOME/.gemini/config/skills/compact-session/scripts/hook.py\" antigravity", "timeout": 5}]
+    "SessionStart": [{"type": "command", "command": "f=\"$HOME/.gemini/config/skills/compact-session/scripts/hook.py\"; [ ! -f \"$f\" ] || python3 \"$f\" antigravity", "timeout": 5}]
   }
 }
 ```

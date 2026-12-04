@@ -19,11 +19,11 @@ CHECK_TIMEOUT = 2
 UNBOUND_PATHS = 20
 
 
-def git(cwd, *args):
+def git(cwd, *args, timeout=1):
     try:
         result = subprocess.run(
             ["git", "--no-optional-locks", "-C", str(cwd), *args],
-            capture_output=True, text=True, timeout=1, check=False,
+            capture_output=True, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -98,12 +98,16 @@ def resume_context(state, root):
 def unbound_context(root):
     """Working-set facts for a compaction that no checkpoint covers. Empty outside Git.
 
-    Nothing runs between PreCompact and SessionStart(compact), so reading Git here
-    observes the same state the cut saw, with nothing to store or clean up.
+    Read right after compaction rather than stored at PreCompact: the agent runs nothing in
+    between, so this avoids a state file. Other processes can still change the tree meanwhile.
     """
-    status = git(root, "status", "--porcelain=v1", "--untracked-files=normal")
-    if status is None:
+    if git(root, "rev-parse", "--is-inside-work-tree") is None:
         return ""
+    # The hook's own budget is 5 s; a slow status must say so rather than vanish like "not Git".
+    status = git(root, "status", "--porcelain=v1", "--untracked-files=normal", timeout=3)
+    if status is None:
+        return (" No compact-session checkpoint covers this compaction, and git status did not "
+                f"finish in {root}. Check the summary's claims about files against git before acting.")
     head = git(root, "rev-parse", "--short", "HEAD")
     branch = git(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "(detached)"
     changed = status.splitlines()
@@ -112,7 +116,7 @@ def unbound_context(root):
         listed += f"; +{len(changed) - UNBOUND_PATHS} more"
     tree = f"{len(changed)} changed path(s): {listed}" if changed else "a clean worktree"
     return (
-        f" No compact-session checkpoint covers this compaction. At the cut {root} was on "
+        f" No compact-session checkpoint covers this compaction. Right after it, {root} is on "
         f"{branch} @ {head or '(no commit)'} with {tree}. Check the summary's claims about files, "
         "edits and test results against git status and git diff before acting on them."
     )
@@ -135,7 +139,8 @@ def handle(host, event):
         if state:
             record_precompact(state, root, session, event["trigger"])
         return None
-    if name != "SessionStart" or (not google and source not in ("startup", "compact", "resume")):
+    # /clear and a forked session start under a new ID, so they need it injected too.
+    if name != "SessionStart" or (not google and source not in ("startup", "clear", "fork", "compact", "resume")):
         return None
     message = f"For compact-session captures in this conversation, use --session-id {session}."
     if google or source in ("compact", "resume"):
