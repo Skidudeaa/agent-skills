@@ -19,3 +19,23 @@ A separate fresh agent received the checkout and checkpoint for a CSV export bug
 A fresh Claude Code process also received a Codex-created checkpoint with only `Read PATH and continue.` The proposed edit had already landed since capture. Claude inspected the Git diff, recognized the change, and ran the focused test, full suite and character-preservation check without issuing an edit. Independent comparison found identical working files, index bytes and HEAD before and after. In this bare-prompt test Claude checked Git directly.
 
 Run the repeatable local checks from the skills repository with `python3 -m unittest discover -s compact-session/tests -v`.
+
+## Install and verification, 2026-12-03
+
+The Mac, the droplet and GitHub were left on the same commit, `ca7839d` on `master`.
+
+1. **Global Claude Code hooks, on both machines.** The `SessionStart` and `PreCompact` entries from [harness hooks](harness-hooks.md) are in `~/.claude/settings.json`. Nothing else in either file changed, and a second run of the merge script changed nothing. A real `claude -p` session on each machine reported the session ID the hook gave it (`claude:7d69c558…` on the Mac, `claude:92e4a844…` on the droplet), so the hook reaches the model. Backups sit next to the originals as `settings.json.bak-compact-session-20261203T2242*`.
+
+2. **Compaction without a checkpoint (`129b78a`).** When a session compacts and no checkpoint was saved for it, the `SessionStart` hook reports the branch, HEAD and up to 20 changed files, and tells the model to check the compaction summary's claims about files against `git status` and `git diff`. This runs only right after a compaction, never at startup or resume, and adds nothing outside Git. It is computed at that moment rather than stored as a snapshot at `PreCompact`: nothing runs between the two events, so there is no state file to manage. A regression test covers it; 19/19 tests pass.
+
+3. **`afterburn-3.0` merged into `master`; the droplet is back on `master`.**
+   - The droplet's uncommitted `lessons` line was first committed as `162ac69` and pushed.
+   - The merge was clean: only `README.md` changed on both branches, and both edits survived.
+   - After the merge, the afterburn, compact-session, fracture-review, relay and residual-investigator tests pass. The no-mud and eye tests need `uv` and Playwright and were not run; those commits arrived unchanged from the droplet branch.
+   - On the droplet, the untracked rsync copy of `compact-session/` was deleted after checking it was identical to the commit, then the checkout was fast-forwarded to `master`. All four skill links resolve.
+
+The `afterburn-3.0` branch still exists on GitHub and on the droplet, fully merged, so deleting it loses nothing.
+
+Not yet verified:
+- **Codex hooks** are not installed. It is unconfirmed whether Codex reads a user-level `~/.codex/hooks.json`; the documented setup is per project.
+- **The path where a checkpoint covers the compaction** has not been observed through a real `/compact` in Claude Code. The unit tests cover it, and the 2026-12-02 trials compacted natively.
