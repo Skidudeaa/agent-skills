@@ -22,7 +22,7 @@ Run the repeatable local checks from the skills repository with `python3 -m unit
 
 ## Install and verification, 2026-12-03
 
-The Mac, the droplet and GitHub were left on the same commit, `ca7839d` on `master`.
+When this work finished, the Mac, the droplet and GitHub were on the same commit, `ca7839d` on `master`. Other sessions committed on top afterwards (`76cc67e`, `76e45d0`).
 
 1. **Global Claude Code hooks, on both machines.** The `SessionStart` and `PreCompact` entries from [harness hooks](harness-hooks.md) are in `~/.claude/settings.json`. Nothing else in either file changed, and a second run of the merge script changed nothing. A real `claude -p` session on each machine reported the session ID the hook gave it (`claude:7d69c558…` on the Mac, `claude:92e4a844…` on the droplet), so the hook reaches the model. Backups sit next to the originals as `settings.json.bak-compact-session-20261203T2242*`.
 
@@ -37,5 +37,5 @@ The Mac, the droplet and GitHub were left on the same commit, `ca7839d` on `mast
 The `afterburn-3.0` branch still exists on GitHub and on the droplet, fully merged, so deleting it loses nothing.
 
 Not yet verified:
-- **Codex hooks** are not installed. It is unconfirmed whether Codex reads a user-level `~/.codex/hooks.json`; the documented setup is per project.
+- **Codex hooks** are not installed. Codex does read a user-level `~/.codex/hooks.json`: the Mac's existing one is trusted under `[hooks.state]` in `~/.codex/config.toml`.
 - **The path where a checkpoint covers the compaction** has not been observed through a real `/compact` in Claude Code. The unit tests cover it, and the 2026-12-02 trials compacted natively.

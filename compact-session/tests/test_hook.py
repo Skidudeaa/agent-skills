@@ -134,7 +134,7 @@ class HookTests(unittest.TestCase):
         self.assertIn("--session-id claude:NEW", cleared["hookSpecificOutput"]["additionalContext"])
         slow = lambda cwd, *args, timeout=1: None if args[0] == "status" else "true"
         with patch("hook.git", side_effect=slow):
-            self.assertIn("git status did not finish", unbound_context(self.root))
+            self.assertIn("git status failed or", unbound_context(self.root))
         bound = self.save("bound", "claude:NONE", 1)
         covered = self.call("claude", "NONE", "SessionStart", source="compact")
         context = covered["hookSpecificOutput"]["additionalContext"]

@@ -103,11 +103,12 @@ def unbound_context(root):
     """
     if git(root, "rev-parse", "--is-inside-work-tree") is None:
         return ""
-    # The hook's own budget is 5 s; a slow status must say so rather than vanish like "not Git".
-    status = git(root, "status", "--porcelain=v1", "--untracked-files=normal", timeout=3)
+    # Two 1 s calls precede this inside the 5 s hook budget. A failed or slow status must
+    # say so rather than vanish like "not Git".
+    status = git(root, "status", "--porcelain=v1", "--untracked-files=normal", timeout=2)
     if status is None:
-        return (" No compact-session checkpoint covers this compaction, and git status did not "
-                f"finish in {root}. Check the summary's claims about files against git before acting.")
+        return (" No compact-session checkpoint covers this compaction, and git status failed or "
+                f"took over 2 s in {root}. Check the summary's claims about files against git before acting.")
     head = git(root, "rev-parse", "--short", "HEAD")
     branch = git(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "(detached)"
     changed = status.splitlines()
