@@ -6,6 +6,7 @@ machine reaches every agent on every machine after a sync.
 
 | Skill | What it does | Status |
 |---|---|---|
+| [trust-but-verify](trust-but-verify/SKILL.md) | Removes unsupported completion claims in one text-only pass using the agent’s own command trace. [Hook installation](trust-but-verify/references/usage.md). | Ready |
 | [`compact-session`](compact-session/SKILL.md) | Compact an in-flight coding session. Pin the interrupted operation, the next move and its expected result before using the host's native context compaction. The same record can resume work in another agent. | Ready |
 | `feature-forensics` | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
 | `code-soak` | After a task is stable, in the same session: turn what you just learned into small, proven fixes or regression guards nearby. | Ready |
