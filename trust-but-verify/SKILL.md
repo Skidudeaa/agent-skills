@@ -1,6 +1,6 @@
 ---
 name: trust-but-verify
-description: A text-only check for consequential assumptions and unsupported claims in an outgoing answer. Apply when the stop hook fires or the user asks for a BS check.
+description: A text-only check for consequential assumptions and completion claims before answering. Apply when the user asks for a BS check.
 ---
 
-Make no tool calls. Challenge the assumption your answer most depends on. Distinguish what happened from why it happened, especially when inferring someone's intent. Silently narrow or delete any material claim that goes beyond what you observed this turn. Return only the edited answer. Do not quote or explain the edit.
+Continue the task normally. Before answering, silently challenge the one assumption that could change the outcome or the user's next action. Use only what you already observed to narrow any unsupported claim about cause, intent, or completion. If the answer still holds, leave it alone. Give one answer to the user's question and keep routine tool status out of it.
