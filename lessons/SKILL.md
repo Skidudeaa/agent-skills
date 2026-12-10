@@ -48,6 +48,9 @@ Universal lessons distilled from past incidents. Project-specific operational go
 - Count a test suite's cases per INPUT PATH before trusting it as coverage (60 cases with 0 pasted inputs leaves a broken paste reader green).
 - Before reading a harness's pass/fail, check the gate IDs it printed against the ones you expected — a wrong argument or broken checkout can select a different gate set and still exit 0.
 - Before a frontend deploy run the whole JS test suite, not just the test files named after the page you changed.
+- A surviving mutation may never have applied — read the computed value under it before calling it a coverage hole.
+- A harness serving files into a live page shifts request timing: serve both arms identically, and test a late-arriving result by holding its reply back.
+- Two builders on a written payload shape need one test running both real halves end to end before the joint is verified.
 
 ## Frontend & browser verification
 - Mirror the REAL production DOM in harnesses (build from the production render path), not placeholders.
@@ -67,6 +70,11 @@ Universal lessons distilled from past incidents. Project-specific operational go
 - A field on a stream or stored record is not a screen: before telling the user something "is listed", grep the client for a reader and look at the rendered page.
 - Passing depth/contrast numbers is not a visual verdict: inspect old and new side by side at 100% on content rows and write the critique (wash, dim text, disabled-looking buttons) before showing the owner.
 - Performance probes minutes after restart measure warm-up — let it settle, re-measure, prefer the second reading.
+- Flag CSS scoped to some themes + JS reading only the flag attribute = JS runs everywhere: expose the scope as a custom property the JS reads, and test an uncovered theme.
+- Measure a depth/contrast step against the nearest PAINTED ancestor, not `body` — a layer in between hides the change.
+- Before changing a shared CSS custom property (or what it MEANS on one theme), grep every rule that paints it and every alias defined from it.
+- An element in the DOM can sit below its dialog's fold — assert it is in the viewport and topmost, then look at the screenshot.
+- A redraw keyed on a revision hash never fires for fields outside it — check the hash covers everything drawn.
 
 ## Git & shell
 - Reverting a test mutation with `git checkout`/`restore` discards ALL uncommitted edits in the file — use targeted edits or save a patch first.
@@ -85,6 +93,8 @@ Universal lessons distilled from past incidents. Project-specific operational go
 - With parallel agents on one box, `pkill -f "<script> <spec>"` kills siblings AND matches its own shell when the pattern is in the command line; stop only captured PIDs, or wait on a PID/done-file rather than `pgrep -f`.
 - A probe that deletes its own rows must dump everything it will cite (receipt, log column, token counts) to a file first — never rely on `tail`ed terminal output.
 - Shell scripts parsing data files must handle missing/optional fields gracefully; when migrating storage formats, persist the new store durably BEFORE removing/renaming the old file.
+- `uv cache prune` hangs silently while any `uv run`/`uvx` holds the cache — wrap it in `timeout` and chain nothing behind it.
+- A private-index commit lands on the HEAD of commit time: record `BASE=$(git rev-parse HEAD)` at `read-tree`, commit only if HEAD still equals it, read `git show --stat HEAD`, then `git reset -q HEAD -- <paths>`.
 
 ## Deploy, services & time
 - Restart != deploy once prod runs from a separate checkout: the served SHA is `git -C <prod-dir> rev-parse HEAD`, never a restart timestamp or dev-tree probe. Always pass an explicit SHA to deploy scripts (`bin/deploy HEAD` resolves HEAD inside the prod clone and re-serves the old SHA).
@@ -98,6 +108,9 @@ Universal lessons distilled from past incidents. Project-specific operational go
 - On a branch other sessions deploy, a commit ships at THEIR next deploy — work needing owner approval stays on a side branch until approved.
 - Before deploying on a box shared with production, stop your own headless renders so load spikes don't fail post-deploy smoke checks.
 - A fix to a live path gets an independent review before deploy and a live browser look after.
+- Before writing a kill switch or rollback into a handoff, render the state it leaves — "flag off" plus everything shipped since is usually unseen.
+- A browser probe on a live app answers EVERY non-GET locally from the first run (pages send follow-up writes), and reads what a control does before clicking it — "open a form" can create a row.
+- A flag gates only the code that reads it: unconditionally loaded static/vendored files reach everyone at deploy — compare the flag-off render against what production serves.
 
 ## Data, metrics & measurement
 - To measure a gate/validation change, run OLD and NEW logic over the corpus and diff verdicts — never infer the old verdict from row existence; a corpus filtered BY the gate cannot measure it.
@@ -156,3 +169,5 @@ Universal lessons distilled from past incidents. Project-specific operational go
 - "Convince me you did something" wants concrete evidence (counters, probes, before/after), not a diff restatement.
 - Copy fragile state (`/tmp` or scratchpads) somewhere durable in the SAME turn.
 - Artifacts for a named recipient lead with that recipient's section; when carried elsewhere, amalgamate into ONE self-contained piece. Collaborating-team work is what is SHIPPING — lead with what is unblocked, split by actor, end with a ranked ask.
+- Before saying a guard does not exist, grep for it and read its log line — a guard that fired and was overridden is a different defect.
+- Before proposing a build, read the code you would change and state in one plain sentence what would differ; coin no shorthand; never re-ask for the build after "I don't understand".

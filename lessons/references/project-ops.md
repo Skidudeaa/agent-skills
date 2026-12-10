@@ -12,6 +12,7 @@ Repo- and service-specific lessons split out of `lessons/SKILL.md` so they stay 
 - **What's New feed cache:** Files under `data/` are served directly from the dev tree without deploy. The What's New feed loads on the first request after restart and caches in-process for an hour (`services/changelog_service.py`). Write a feed entry into the working file only after its change is deployed; keep it staged or in scratch until then, and do not `curl` the feed in between (that request caches it).
 - **Generation payload path:** In somaNotes SQLite telemetry, the payload box lives in `input_data.generation_payload`, not `generation_metadata.generation_payload` (always run a `json_each` key census before trusting zero-row metric queries).
 - **Production event loop (`uvloop` vs `asyncio`):** A `preexec_fn`/pty fix must be verified under the production `uvloop` event loop: `uvloop` runs `preexec_fn` BEFORE `dup2`/`setsid` (fd 0 is still systemd's `/dev/null` → `ENOTTY`), whereas `asyncio` runs it after.
+- **Journal/feed script:** Run the script that writes the journal and feed entry as its own command and confirm it printed ok before `git add`; a failed assert inside a chained command commits the code without them.
 
 ## physioTheater
 - **Untracked assets in worktrees:** A fresh `git worktree` lacks untracked `public/anatomy` assets — symlink them before reading test failures or capture 404s as caused by your change.
