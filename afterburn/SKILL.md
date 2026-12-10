@@ -1,6 +1,6 @@
 ---
 name: afterburn
-description: Hostile post-completion sweep run in the same session that did the work, before context compacts. Mines the session transcript and git for raw evidence, prosecutes the done-claim with a two-armed revert check, dumps unwritten working context, hunts the blast radius, fixes everything it can prove at any size, takes one structural swing on an isolated branch, and writes a machine-linted record a cold session can act on. Use when the user says /afterburn, "afterburn", or asks for a post-task sweep or hot-context dump right after declaring a task done.
+description: Hostile post-completion audit run in the same session that did the work, before context compacts. Mines Claude Code's session transcript and git for raw evidence, prosecutes the done-claim with a two-armed revert check, dumps unwritten working context, hunts the blast radius, fixes everything a test can prove, takes one structural swing on an isolated branch, and writes a machine-linted record. Use when the user says /afterburn, "afterburn", or asks for a hostile post-task audit/sweep (use code-soak instead for a tight, non-committing surgical harvest inside the warm cone).
 argument-hint: "[scope override — empty = everything the task touched plus one hop] [--no-swing]"
 metadata:
   author: "Amo"
@@ -13,7 +13,7 @@ Scope override (empty = everything the task touched, plus one hop out): $ARGUMEN
 
 `--no-swing` anywhere in the arguments skips Phase 5. Everything else in them is scope.
 
-Every command below runs as `python3 ~/agent-skills/afterburn/scripts/afterburn.py <sub>` (Mac and droplet alike). Type it out in each call: Bash calls do not share shell variables, and zsh does not word-split an unquoted `$VAR`, so an `AB="python3 …"; $AB brief` alias fails with exit 127.
+Every command below runs as `python3 ~/.agents/skills/afterburn/scripts/afterburn.py <sub>` (Mac and droplet alike). Type it out in each call: Bash calls do not share shell variables, and zsh does not word-split an unquoted `$VAR`, so an `AB="python3 …"; $AB brief` alias fails with exit 127. For a tight, non-committing surgical harvest without a transcript audit or swing branch, use `code-soak` instead.
 
 ## Premise
 
@@ -47,7 +47,7 @@ Reversibility is what buys the freedom. Everything you do here is a local commit
 ## Step −1 — Evidence brief
 
 ```bash
-python3 ~/agent-skills/afterburn/scripts/afterburn.py brief   # add --base <sha> if the task began mid-session; --repo <path> if cwd differs
+python3 ~/.agents/skills/afterburn/scripts/afterburn.py brief   # add --base <sha> if the task began mid-session; --repo <path> if cwd differs
 ```
 
 It prints, from the transcript and git: the done-claim docket, every tool error, repeated commands, the test timeline, files edited after the last test run, paths cited in prose but never opened, change set vs base, files edited outside the repo, **foreign dirty files**, callers of changed symbols outside the change set, the untouched definitions directly beside each hunk (**neighbours**), the governing `CLAUDE.md`/`AGENTS.md`, and the record destination.
@@ -67,7 +67,7 @@ Brief limits (know them, do not trust silence): shell edits (`sed -i`, redirects
 
 - **"Tests pass"** → Which tests? Do any exercise the change? A green suite that does not cover the change is precision measuring the wrong thing. Run the revert check:
   ```bash
-  python3 ~/agent-skills/afterburn/scripts/afterburn.py revert-check --base <base> --test "<project test command>" [--keep <test path>] [--link .venv --link node_modules] [paths...]
+  python3 ~/.agents/skills/afterburn/scripts/afterburn.py revert-check --base <base> --test "<project test command>" [--keep <test path>] [--link .venv --link node_modules] [paths...]
   ```
   It runs the suite twice in a throwaway worktree: arm A with your exact working-tree change, arm B with the changed paths restored to base. `COVERS` (exit 0) = tests fail without the change. `DOES_NOT_COVER` (exit 3) = the green suite proves nothing about the change: claim is FALSE. `INCONCLUSIVE` (exit 4) = suite fails in a clean worktree: env leakage, or it was never green. Your tree is never touched, and the worktree is always removed. The test command runs under `sh`, so no bashisms in it.
   **A test written or edited this session goes in `--keep`.** Without it arm B reverts the test file along with the source, the new test vanishes, the old tests pass alone, and the verdict is `DOES_NOT_COVER` however good the test is. `--keep tests/test_calc.py` (file or directory, repeatable) holds it at its changed state in both arms and reverts everything else. It corrupts `COVERS` too: a test command that names the new file fails arm B on the missing file. The script prints a note whenever reverted paths look like tests; a verdict carrying that note is about the missing tests, not the change. Re-run with `--keep`.
@@ -128,41 +128,15 @@ Rank by premium × severity. Cosmetic items are deleted, not ranked.
 ## Phase 4 — Act, record, lint
 
 1. **Fix everything Rule 4 lets through, HIGH premium first.** `git branch --show-current` before the first commit; if the repo says work on main and you are not on it, stop and ask. Stage only the paths you fixed, never `git add -A`. Commits are separate from the task work and named `afterburn: <what>`. One commit per behavior-changing fix, so each one reverts alone; trivial fixes may share a commit. Never push. Run the project test command after the last commit. Run `revert-check` (new tests in `--keep`) for every fix that touched tested code.
-2. **Write the record** to the destination the brief printed (a handoff file this session touched, else the one the repo `CLAUDE.md` names, else `AFTERBURN.md` at repo root). Append, never rewrite. The record is written and linted **before** the swing starts: the liquidation is the asset that cannot be lost, and a swing can eat the rest of the context window.
-
-```
-### AFTERBURN <YYYY-MM-DD> — <task name>
-**Scope:** <base sha>..<head sha> + <extra files> | warm / cold-RECONSTRUCTED
-**Task:** <the original task restated in your own words>
-**Interpretations:**
-- A: <reading> — assumes <critical assumption> [BUILT]
-- B: <reading> — assumes <critical assumption> <tag [GAP] when at least as plausible as the built reading>
-- C: <reading> — assumes <critical assumption>
-**Done-claim audit:**
-- <claim> → HELD (evidence; counter-case: <strongest case> — <why it fails>) / WEAKENED (why) / FALSE (why)
-**Fixed now:** <head sha> — <n> commits, <sha before the first>..<head sha> | none
-- file:line — what was fixed — how it was proven
-**Open — HIGH premium:**
-- [SEV] file:line — what — evidence — fix path (blocked: <what stopped the fix now>) — why hot context matters
-**Open — LOW premium:**
-- file:line — what — fix (blocked: <why not fixed now>)
-**Dumped context:**
-- <Phase 1 bullets not already captured above>
-**Searched:** <files, commands and surfaces actually inspected>
-**Next most likely failure:** <one specific prediction + its trigger>
-```
-
-Use `- none` for an empty list. Quote the defendant's words in `"..."` or backticks; quoted text is exempt from the vocabulary checks. The linter reads the first token after **Fixed now:** as the commit sha, so the head sha goes first.
+2. **Write the record** to the destination `brief` printed (a handoff file this session touched, else the one the repo `CLAUDE.md` names, else `AFTERBURN.md` at repo root). Append, never rewrite. Write and lint it **before** the swing starts so hot-context liquidation cannot be lost if the swing fills the window. Follow the exact record template, linter rules, and banned-vocabulary list in [references/record-format.md](references/record-format.md).
 
 3. **Lint it, pre-swing:**
    ```bash
-   python3 ~/agent-skills/afterburn/scripts/afterburn.py lint <record file> --pre-swing [--repo <root for file:line>]
+   python3 ~/.agents/skills/afterburn/scripts/afterburn.py lint <record file> --pre-swing [--repo <root for file:line>]
    ```
-   It fails on: a missing section; an empty Task or Searched; fewer than three interpretations, one without `— assumes`, or not exactly one `[BUILT]`; a `[GAP]` with no HIGH item saying "interpretation"; a verdict without parenthesised reason; a HELD without `counter-case:`; a HIGH item without all five fields; an open item without `file:line`; a cited path that does not exist or a line beyond EOF; a Fixed-now sha that is not a commit; banned vocabulary; an unquoted hedge outside an `UNVERIFIED` line. Fix the record until it passes. Do not edit the linter to pass.
+   Fix the record until it passes. Do not edit the linter. The `--pre-swing` scoreboard (`swing: PENDING`) never appears in your closing message.
 
-   `--pre-swing` is the only thing that lets a record without a **Swing:** verdict through, and its scoreboard says `swing: PENDING — pre-swing lint, not a closing scoreboard`. That line never appears in your closing message.
-
-   **Consistency check, which the linter cannot do for you.** The audit and the scoreboard are the conclusion; Phases 0a through 3 are committed claims. The report is inconsistent if a counter-case in 0c stands while its verdict still says HELD, if an interpretation in 0a exposes a gap that is not in the findings, if a HIGH item is neither fixed nor carries a reproduction and a named blocker, or if an open item's blocker is one you could have removed yourself. Fix the conclusion to match the evidence. Never edit the evidence to match the conclusion.
+   **Consistency check (beyond the linter):** The audit and scoreboard are the conclusion; Phases 0a–3 are committed claims. Fix the conclusion to match the evidence — never edit evidence to match the conclusion — if a counter-case in 0c stands under a HELD verdict, a `[GAP]` is missing from findings, a HIGH item lacks a reproduction or real blocker, or you could have removed an open item's blocker yourself.
 
 ## Phase 5 — The swing
 
@@ -212,33 +186,12 @@ Rule 7 still holds in here. The branch is local. It is never pushed, never deplo
 
 Never merge the swing yourself, whatever the verdict: the isolation is what paid for the freedom. Commit everything, then `git worktree remove --force ../<repo>-swing-<slug>` (force only clears build debris; the branch keeps every commit).
 
-**5f. Append to the same record entry, after Next most likely failure:**
-
-```
-**Swing:** LANDED | DEAD | BLOCKED | none — <the move, one sentence>
-- class: <the finding class it removes> — <which items above belong to it>
-- number: <what is measured>, `<command>` — base <n> → swing <n>
-- branch: afterburn/swing-<slug> @ <tip sha> — <git diff --shortstat seed..HEAD> — suite <result>, revert-check <verdict>
-- reviewer: <its strongest attack> — <why it failed | what it broke and the fix commit>
-- merge: `git merge --no-ff afterburn/swing-<slug>`
-```
-
-The last bullet depends on the verdict: `merge:` for LANDED; `- cause of death: <why, and what it rules out>` for DEAD; `- blocked by: <the line or the missing thing> — next step: <exact>` for BLOCKED (class and blocked-by are required, the rest as far as the work got). For `none`: one bullet, `- rejected: <candidate> — <why it does not earn a branch>` or `- skipped: --no-swing`.
-
-The linter checks this section against git, not against your word: the branch must exist, its tip must be the sha you wrote, the number needs its command in backticks and both arms, and a LANDED number whose arms are equal is rejected. Inside the Swing section name files **without** a line number: lines there refer to the swing branch, and the linter resolves every `path:line` against the working tree. Open items the swing resolves stay open and say "taken in the swing"; they close when the user merges.
+**5f. Append the `**Swing:**` block** to the same record entry after `Next most likely failure`, using the exact schema in [references/record-format.md](references/record-format.md). The linter verifies the branch, tip SHA, measured command, and non-equal `LANDED` arms directly against git.
 
 ## Close
 
 ```bash
-python3 ~/agent-skills/afterburn/scripts/afterburn.py lint <record file> [--repo <root for file:line>]
+python3 ~/.agents/skills/afterburn/scripts/afterburn.py lint <record file> [--repo <root for file:line>]
 ```
 
-No `--pre-swing` this time: a missing or PENDING swing fails. Close with the linter's scoreboard output, verbatim, and nothing after it. You never type the counts yourself, and the third line is the swing as git confirmed it. Directly above the scoreboard, one line: the merge command, the cause of death, or the blocker. If open-high is 0, the line above that points at the **Searched:** ledger. Silence is not a clean bill.
-
-## Banned vocabulary
-
-"Looks good", "should work", "minor", "nit", "consider", "might want to", "in the future we could", "probably fine", "seems to"; hedges "seems", "appears", "should", "likely", "probably" outside `UNVERIFIED` lines. Each is either a finding in disguise or filler. Convert it or delete it.
-
-## Maintenance
-
-`python3 -m unittest discover -s ~/agent-skills/afterburn/tests` — the transcript parser, two-armed revert check (including the stale-bytecode trap and `--keep`), and linter (including the swing verdict checked against git) all have regression tests. Transcript format is Claude Code's JSONL. If `brief` returns an empty docket on a session that clearly claimed done, the format moved: fix the parser, not the session.
+No `--pre-swing` this time: a missing or `PENDING` swing fails. Close with the linter's scoreboard output verbatim and nothing after it. Directly above the scoreboard, put one line: the merge command, the cause of death, or the blocker (and if open-high is 0, point at the `**Searched:**` ledger on the line above that). See [references/record-format.md](references/record-format.md) for banned vocabulary and test suite maintenance.

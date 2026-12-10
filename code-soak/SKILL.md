@@ -183,11 +183,11 @@ Stop when any of these occurs:
 
 Unused context is cheaper than an unjustified patch.
 
-## Relationship to Fracture Review
+## Relationship to Fracture Review and Afterburn
 
 Code Soak and Fracture Review are independent stages:
 
-- Code Soak runs in the warm implementation/debugging session and may make bounded fixes.
+- Code Soak runs in the warm implementation/debugging session and makes tight, bounded, non-committing fixes inside the warm causal cone (use `afterburn` instead when you want a full hostile transcript/git prosecution, revert-check, and isolated structural swing branch).
 - Fracture Review runs afterward in a fresh session against the exact resulting repository state.
 - Never run both concurrently against the same worktree.
 - Never pass the private warmth receipt, rejected candidates, or implementation narrative into Fracture Review.
