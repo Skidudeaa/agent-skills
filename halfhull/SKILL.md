@@ -1,0 +1,181 @@
+---
+name: halfhull
+description: Mock-first gate for UI work. Use before any UI change bigger than one component - redesigning, restyling, rearranging, making a screen "more cohesive", or building a new screen or page - and whenever the user says "halfhull", "mock it first", or asks for comps or variants. Builds three full-screen mock variants, puts them on one board for the user to pick from, records the pick as the spec, then measures the build against it. Use it even when the user describes the change in words only; do not start editing production UI files without it.
+---
+
+# Halfhull
+
+A shipwright carved a half-hull model so the owner could agree to the shape
+before any timber was cut, then built the ship to lines lifted off that model.
+This skill does the same for a screen: the user approves a mock, the mock
+becomes the spec, and the build is measured against it.
+
+Why it exists: the user can direct small changes precisely but cannot easily
+put the overall composition and feel of a screen into words. A mock is how they
+find out whether you understood. Skipping it means building on a guess, and
+agreeing in prose ("sure, I'll make it more cohesive") proves nothing.
+
+Small tweaks to a single component skip this skill. It covers web screens:
+anything with a URL.
+
+Halfhull settles the shape. [no-mud](../no-mud/SKILL.md) is the bar the mocks
+and the build are both held to, and [eye](../eye/SKILL.md) measures tone and
+contrast. Use them alongside this skill, not instead of it.
+
+## The tool
+
+One script keeps the gate's state, so every step is a command. Run it as
+written; `python3` in front works too.
+
+    ~/.agents/skills/halfhull/halfhull.py <command>
+
+| Command | When |
+|---|---|
+| `init` | First use in a repository |
+| `board <screen> <url with {v}>` | The three mocks exist. Captures them and writes the page the user picks from |
+| `approve <screen> <a\|b\|c>` | The user named a variant |
+| `verify <screen> <build-url>` | The build is up. Captures it like the mock and reports the drift |
+| `accept <screen>` | The user accepted the build |
+| `drop <screen>` | The user abandoned the mock |
+| `status` | Where every screen stands |
+
+## First use in a repository
+
+Run this from the repository root. It is safe to run again and never
+overwrites a file.
+
+    ~/.agents/skills/halfhull/halfhull.py init
+
+It adds `DESIGN.md` if the repo has none, git-ignores `.halfhull/`, adds a
+one-line pointer to `AGENTS.md` and `CLAUDE.md`, and registers the edit guard
+in `.claude/settings.json` and `.codex/hooks.json`. Tell the user that Codex
+needs the new hook trusted once in `/hooks`. If `DESIGN.md` was just created,
+tell the user its two Direction lines are a starting guess for them to correct.
+
+## The gate
+
+1. **Hard stop.** Make no edits to production UI files until the user approves
+   a mock. Once a board exists the edit guard enforces this: edits to UI files
+   outside `mockups/` are refused until the user picks or drops.
+
+2. **Comps, only on request.** When the user asks for "comps" or a new visual
+   direction, produce 3 image comps from their screenshot. They differ in
+   layout geometry and density, never only in color, and they keep every
+   existing field and control. Image generation needs a Codex worker
+   (`$imagegen`); Claude Code cannot generate images, so delegate or skip to
+   step 3. Comps set direction. They are never the spec.
+
+3. **Mock, the default entry point.** Build 3 full-screen variants at
+   `/mockups/<screen>/{a,b,c}`. Register that route only when the app runs in
+   dev mode, so it never ships. If the app has no dev mode to hide it behind
+   (a static site), keep the mocks in `.halfhull/mockups/<screen>/`, which is
+   git-ignored, and serve that folder yourself. Use the app's real components, tokens and
+   realistic data, because placeholder content makes every layout look fine.
+   Each variant takes a different structural position (grouping, density,
+   hierarchy). Then put them on the board, with one line of tradeoff each:
+
+       ~/.agents/skills/halfhull/halfhull.py board <screen> "http://localhost:5173/mockups/<screen>/{v}" \
+         --tradeoff a="..." --tradeoff b="..." --tradeoff c="..."
+
+   Read its `looked at` lines first: a login page or an error page there means
+   nothing below counts. It then compares the layouts. Recolors do not count:
+   if it prints `SAME SHAPE` for a pair, replace one of the two and run it
+   again. It writes one self-contained page, `.halfhull/<screen>/board.html`,
+   with the three variants side by side at every viewport.
+
+   Show the user the board where they can see it. On their Mac, `open` it. On
+   a server, serve the folder over the tailnet the way no-mud's proof step 5
+   says and give them the URL. Reply with the board and the three tradeoffs,
+   then stop and wait.
+
+   If the user asks for a change to a variant instead of picking, edit the
+   mock and run `board` again.
+
+4. **Record the pick.** Only after the user names a variant in their own
+   words:
+
+       ~/.agents/skills/halfhull/halfhull.py approve <screen> <a|b|c>
+
+   It copies the captures the user looked at to `docs/halfhull/<screen>/` with
+   a `spec.json` (variant, URL, tradeoffs, capture settings). Commit that
+   folder. It is the spec, and it outlives the scratch route.
+
+5. **Build.** Implement only the approved variant in production files. Follow
+   `DESIGN.md` and never do anything on its ban list. no-mud's bar applies.
+
+6. **Verify, 2 fix passes at most.**
+
+       ~/.agents/skills/halfhull/halfhull.py verify <screen> <build-url>
+
+   It captures the build with the settings stored in the spec, so mock and
+   build are always captured the same way. It reports where the build sits
+   higher or lower than the mock, and numbered drift regions, each with a
+   crop: mock on the left, build on the right, full size. Open the crops, not
+   the full pages. A full-page image is scaled down when you read it and hides
+   exactly the drift you are looking for.
+
+   Compare layout geometry, grouping, spacing rhythm, token use and missing
+   states. Fix real drift. Ignore different copy, sub-pixel and font-rendering
+   differences; chasing them wastes the user's time. The tool counts the fix
+   passes (reading an unchanged build again is free) and says when both are
+   used. Then report what still differs, with
+   the crops, and stop. The user makes the final call on feel.
+
+   The measure is blind to states you did not open, hover and focus, motion
+   and tone. Run the no-mud proof on the build for tone and contrast.
+
+7. **Clean up.** After the user accepts the build:
+
+       ~/.agents/skills/halfhull/halfhull.py accept <screen>
+
+   Then delete `/mockups/<screen>/`.
+
+8. **Ban-list ratchet.** When the user rejects a variant or criticizes a mock,
+   distill the mistake into one general rule and add it to the ban list in
+   `DESIGN.md`. If it overlaps or contradicts an existing line, edit that
+   line. This is how the user's taste gets written down without them writing
+   a manifesto.
+
+## Capture options
+
+`board` takes these and the spec remembers them; `verify` reuses them.
+
+- `--state FILE` or `HALFHULL_STATE`: saved login for screens behind
+  authentication. Without it the capture shows the login page. Create it once,
+  signing in by hand in the window that opens:
+  `uvx playwright@1.58.0 codegen --save-storage=.halfhull/auth.json <login-url>`.
+  The file holds live session cookies. Never commit it.
+- `--viewports`: defaults to `"desktop:1440x900 tablet:1366x1024"`. Add
+  `phone:390x844` when the screen is used on a phone.
+- `--wait-for SELECTOR`: for data that arrives late.
+
+The browser is the pinned Playwright build that eye uses. Once per machine:
+
+    uvx playwright@1.58.0 install chromium
+
+On a headless Linux server add `--with-deps`, as root. If a command fails,
+read its error and fix the cause; do not skip step 6.
+
+## The edit guard
+
+`init` registers `halfhull.py guard` as a pre-edit hook for Claude Code and
+Codex. It does three things and nothing else:
+
+- While a board waits for the user's pick, it refuses edits to UI files
+  outside `mockups/`. The refusal says how to proceed.
+- With no gate open, it reminds you of this skill once per session, on the
+  first UI file you edit.
+- While you build an approved variant, it stays silent.
+
+It reads the editing tools and the shell writes agents use in their place
+(`>` redirects, `tee`, `sed -i`). A script that writes files is invisible to
+it. It lets everything through if it cannot run. `HALFHULL_UI` narrows what counts as a UI file, for
+example `frontend/*,static/*`.
+
+## Files this skill keeps in a repository
+
+- `DESIGN.md` - direction and the ban list.
+- `docs/halfhull/<screen>/` - approved mock PNGs and `spec.json`, committed.
+- `.halfhull/` - boards, scratch captures, verify proof, gate state and any
+  saved login. Git-ignored, because the login file holds live session cookies.
+- `.claude/settings.json`, `.codex/hooks.json` - the edit guard registration.
