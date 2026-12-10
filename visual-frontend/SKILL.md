@@ -5,11 +5,11 @@ description: Design and implement frontend work with MiniMax M4 when the owner a
 
 # Visual frontend specialist
 
-MiniMax M4 proposes the design and writes the candidate patch. The calling agent handles integration, renders the actual page and drives its states. `no-mud` sets the visual bar. Eye measures the result and submits the screenshots for independent review through the owner's signed-in Codex account.
+MiniMax M4 proposes the design and writes the candidate patch. The calling agent handles integration, renders the actual page and drives its states. [halfhull](../halfhull/SKILL.md) gates layout on changes bigger than one component, [no-mud](../no-mud/SKILL.md) sets the visual bar, and [eye](../eye/SKILL.md) measures the result (including all no-mud gates) and submits screenshots for independent review through the owner's signed-in Codex account.
 
 ## Start from the working UI
 
-Read [no-mud](../no-mud/SKILL.md) and [Eye](../eye/SKILL.md). Identify the user's task, the real page and primary action, the target viewport and state, and the files that own the interface. For an existing screen, capture the baseline before editing. Save a stable reference when the working tree is dirty. Resolve Eye's page identity, focus count and alarms before using its results. For a new screen, audit the prospective render against the absolute visual bar.
+Read [no-mud](../no-mud/SKILL.md) and [Eye](../eye/SKILL.md). If the task redesigns, restyles, rearranges, or creates a screen bigger than one component, enter through [halfhull](../halfhull/SKILL.md) first — M4 can draft the three mock variants at `/mockups/<screen>/{a,b,c}` and then implement the owner's approved pick; do not edit production UI files while a Halfhull pick is pending. Identify the user's task, the real page and primary action, the target viewport and state, and the files that own the interface. For an existing screen, capture the baseline before editing. Save a stable reference when the working tree is dirty. Resolve Eye's page identity, focus count and alarms before using its results. For a new screen, audit the prospective render against the absolute visual bar.
 
 ## Give M4 a bounded slice
 
@@ -28,7 +28,7 @@ On macOS and Linux, the launcher reads `MINIMAX_API_KEY` or the owner-only file 
 
 ## Prove the result in the browser
 
-Run the no-mud baseline and candidate checks. Run Eye with the same reference, focus, viewport and relevant interaction states. Use a separate output folder per viewport or state. Inspect the before and after at actual size, including controls, task-critical text and narrow layouts. Apply no-mud's owner-defined visual bar wherever the two tools cover different details.
+Run Eye with the same reference, focus, viewport and relevant interaction states (`eye check` enforces the full no-mud bar: surface separation, text contrast & 5% ratchet, warm wash, and disabled-control distinction). Use a separate output folder per viewport or state. Inspect the before and after at actual size, including controls, task-critical text and narrow layouts. Apply no-mud's owner-defined visual bar wherever judgment goes beyond pixel checks.
 
 For the independent judgment, add `--review` and a short brief with the task and intended reading order. For example, on an existing screen in its default state:
 

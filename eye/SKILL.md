@@ -66,6 +66,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `FAIL TEXT_DIMMER`: text more than 5% lower in WCAG contrast than the baseline render, even above the floor.
 - `FAIL WASH`: a warm dark surface (L under 30, chroma over 6.5) that gained 3 chroma or more against the baseline, or sits outside `--tokens`. With neither a baseline nor tokens it only warns, so an intentionally warm theme never blocks.
 - `FAIL LOW_CONTRAST`: under WCAG 4.5 or Lc 40. Large text and placeholders need WCAG 3 and Lc 30.
+- `FAIL DISABLED_LOOKALIKE`: an enabled button/control has a disabled style (`:disabled` or `[aria-disabled=true]`) within 1–10 dE of its enabled state (no-mud Gate C). Separate enabled and disabled states by at least 10 dE in label or fill. Controls with no disabled style at all (< 1 dE) are not failed.
 - `FAIL CLIPPED`, `OVERFLOW`, `TEXT_OVERLAP`: text cut off, past its surface, or colliding.
 - `FAIL DRIFT`, `UNEVEN_GAPS`, `PADDING_DRIFT`: repeated components that disagree by 1px or more.
 - `warn DIMMED_TEXT`: text under the floor only because an ancestor has opacity below 1. Reported, never blocking, as no-mud rules.

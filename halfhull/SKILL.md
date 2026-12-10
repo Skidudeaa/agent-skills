@@ -18,9 +18,7 @@ agreeing in prose ("sure, I'll make it more cohesive") proves nothing.
 Small tweaks to a single component skip this skill. It covers web screens:
 anything with a URL.
 
-Halfhull settles the shape. [no-mud](../no-mud/SKILL.md) is the bar the mocks
-and the build are both held to, and [eye](../eye/SKILL.md) measures tone and
-contrast. Use them alongside this skill, not instead of it.
+Halfhull settles the shape. [no-mud](../no-mud/SKILL.md) sets the visual bar that both mocks and build are held to, and [eye](../eye/SKILL.md) is the single measurement tool that checks surface separation, text contrast, warm wash, and disabled-control distinction. Use them alongside this skill, not instead of it. When using [visual-frontend](../visual-frontend/SKILL.md) (MiniMax M4) on a multi-component change, M4 may draft the 3 mock variants at `/mockups/<screen>/{a,b,c}` and then build the approved pick; Halfhull still gates production edits.
 
 ## The tool
 
@@ -126,8 +124,10 @@ tell the user its two Direction lines are a starting guess for them to correct.
    the crops, and stop. The user makes the final call on feel.
 
    The measure is blind to states you did not open, hover and focus, motion,
-   tone, and type size changes smaller than about a quarter. Run the no-mud
-   proof on the build for tone and contrast.
+   tone, and type size changes smaller than about a quarter. Run
+   `~/.agents/skills/eye/eye.py check` on the build to verify the no-mud bar
+   (surface separation, text contrast, warm wash, and disabled-control
+   distinction).
 
 7. **Clean up.** After the user accepts the build:
 

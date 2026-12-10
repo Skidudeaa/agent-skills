@@ -6,38 +6,36 @@ machine reaches every agent on every machine after a sync.
 
 | Skill | What it does | Status |
 |---|---|---|
-| [trust-but-verify](trust-but-verify/SKILL.md) | Challenges consequential assumptions and unsupported completion claims before the first reply. [Hook installation](trust-but-verify/references/usage.md). | Ready |
+| [`trust-but-verify`](trust-but-verify/SKILL.md) | Challenges consequential assumptions and unsupported completion claims before the first reply. [Hook installation](trust-but-verify/references/usage.md) (uses portable `~/.agents/skills/...` path). | Ready |
 | [`compact-session`](compact-session/SKILL.md) | Compact an in-flight coding session. Pin the interrupted operation, the next move and its expected result before using the host's native context compaction. The same record can resume work in another agent. | Ready |
-| `feature-forensics` | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
-| `code-soak` | After a task is stable, in the same session: turn what you just learned into small, proven fixes or regression guards nearby. | Ready |
-| `fracture-review` | Fresh-session engineering review of a frozen change or integration boundary. Needs `fracture-review/scripts/fracture_review.py`. | Ready |
-| `adjudicate` | Paid deep review through the `adjudicate` CLI (Fable over the Batch API). The CLI itself lives in the `adjudicate` repo. | Ready |
-| `ambition` | Raises the bar on a task: prior art first, research the unknowns, then design ambitiously. | Ready |
-| `koth` | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
-| `no-mud` | UI quality bar and required proof. | Ready |
-| [`eye`](eye/SKILL.md) | Audit rendered pixels with `eye.py check URL --focus SEL`. Compare with a clean-tree render or an explicit `--ref`, inspect tagged screenshots and measured colors in the proof page, and run `gate` to catch unchecked UI changes. For screenshots, use `measure`, `review`, or `ab`. Visual judgments use the owner’s signed-in ChatGPT account through `eye_codex.py` or the managed Codex worker in OMC. Requires `uv` and the Playwright 1.58.0 Chromium build for web checks. | Ready |
-| [`visual-frontend`](visual-frontend/SKILL.md) | Use MiniMax M4 for frontend design and candidate patches, with the no-mud standard, Eye render proof, and independent Codex review. Runs on macOS and Linux with a MiniMax API key. | Ready |
+| [`feature-forensics`](feature-forensics/SKILL.md) | Before changing an existing feature: work out what it was meant to do, what actually runs, and what earlier attempts tried, from code, git history and old agent sessions. | Ready |
+| [`code-soak`](code-soak/SKILL.md) | Manual warm-context surgical harvest (`disable-model-invocation: true`) after a task is stable: turn learned causal knowledge into tightly bounded, proven adjacent fixes or regression guards without committing or persisting notes. | Ready |
+| [`fracture-review`](fracture-review/SKILL.md) | Fresh-session engineering review of a frozen change or integration boundary. Uses `fracture-review` (installed into `~/.local/bin/` by `./install.sh`). | Ready |
+| [`adjudicate`](adjudicate/SKILL.md) | Paid deep review through the `adjudicate` CLI (Fable over the Batch API). The CLI itself lives in the `adjudicate` repo. | Ready |
+| [`ambition`](ambition/SKILL.md) | Prior-art-first design mandate: find the formal prior art first, research unknowns from primary sources, reject median first-pass proposals. | Ready |
+| [`koth`](koth/SKILL.md) | King-of-the-hill: rival agents build the same feature; one metric picks the winner. | Ready |
+| [`no-mud`](no-mud/SKILL.md) | Owner's UI visual quality bar and proof discipline; measured by `eye check` (Playwright 1.58.0). | Ready |
+| [`eye`](eye/SKILL.md) | Unified pixel & DOM measurement engine (`~/.agents/skills/eye/eye.py check URL --focus SEL`). Enforces surface separation (`BLENDED`), text contrast & 5% ratchet (`LOW_CONTRAST`/`TEXT_DIMMER`), warm wash (`WASH`), disabled-control distinction (`DISABLED_LOOKALIKE`), layout drift, and `gate`. Visual judgments run through the owner's signed-in ChatGPT account via `eye_codex.py` or the managed OMC Codex worker. Requires `uv` and Playwright 1.58.0 Chromium. | Ready |
+| [`visual-frontend`](visual-frontend/SKILL.md) | Use MiniMax M4 for frontend design and candidate patches, coordinated with `halfhull` (multi-component layout gate), `no-mud` (visual bar), and `eye` (measurement + Codex review). Runs on macOS and Linux with a MiniMax API key. | Ready |
 | [`halfhull`](halfhull/SKILL.md) | Mock-first gate for UI changes bigger than one component. Three mock variants go on one board, the owner's pick is recorded as the spec, and `halfhull.py verify` measures the build against it. An edit guard locks production UI files while a pick is pending. Needs `uv` and the Playwright 1.58.0 Chromium build that `eye` uses. | Ready on macOS and the droplet (Ubuntu, as root). Trials 2026-12-10: Claude Code follows it in a repo with no setup. Codex follows it only with a pointer line: the one in `~/.codex/AGENTS.md` (added on both machines; it is per machine, not synced by this repo) or the one `halfhull.py init` puts in a repo's `AGENTS.md`. Codex must trust the edit guard once in `/hooks`. |
-| `relay` | Artifact-relay orchestrator: drives a feature to verified completion through a designer/verifier handoff ledger that `relay/scripts/relay.py` enforces. | Ready |
-| `moonshot` | Moonshot Charter: one structural bet, a pre-registered proof of mechanism run against the current system, an isolated prototype, a bypass, and a credible simple fix; architecture only if the predicted difference survives. | Ready |
-| `phind-ui` | Dark Roast stack scaffolding for AI-assistant and operational web UI (vendor tarballs, adoption scripts). Pairs with `no-mud`. | Ready |
-| `phind-ux` | Design system and interaction grammar salvaged from the Phind VS Code extension. | Ready |
-| `residual-investigator` | Manual investigation doctrine and evidence compiler for omission and lifecycle bugs. | Ready |
-| `audit-file-local` / `audit-file-connections` / `audit-file-resolve-unverified` | Three-step single-file audit: isolate, correlate with real app connections, resolve unverified questions into patch decisions. | Ready |
-| `lessons` | Distilled catalog of hard-won lessons from past sessions; war stories in `~/.claude/lessons-archive.md`. | Ready |
-| `wiki` | LLM Wiki: persistent markdown knowledge base that compounds across sessions. | Ready |
-| `extract` | Surgical decomposition of a monolith source file into dependency-ordered, behavior-preserving files. | Ready |
-| `plan-handoff` / `plan-build` | End a planning session with a zero-context `PLAN-<slug>.md`; start a build session from it. | Ready |
-| `afterburn` | Right after a task is "done", in the same session: list three readings of the task and flag the ones that weren't built, check the done-claim against the session transcript and git (every HELD verdict needs a counter-case), run a two-way revert check on the tests, dump what you learned before it's lost, fix everything a test can prove (any size, no asking), then take one structural swing at the root cause on a local `afterburn/swing-*` branch that the agent never merges or pushes (`--no-swing` skips it), and write a record that a script checks, swing verdict included. Needs `afterburn/scripts/afterburn.py`; reads Claude Code transcripts only. | Ready, 3.0 not yet run on a real task |
-| `cold-read` | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
+| [`relay`](relay/SKILL.md) | Artifact-relay orchestrator: drives a feature to verified completion through a designer/verifier handoff ledger that `~/.agents/skills/relay/scripts/relay.py` enforces. | Ready |
+| [`moonshot`](moonshot/SKILL.md) | Moonshot Charter: one structural bet, a pre-registered proof of mechanism run against the current system, an isolated prototype, a bypass, and a credible simple fix; architecture only if the predicted difference survives. | Ready |
+| [`phind-ui`](phind-ui/SKILL.md) | Dark Roast stack scaffolding for AI-assistant and operational web UI (vendor tarballs, adoption scripts, plus standalone non-Dark-Roast fallback in `references/standalone-fallback.md`). Pairs with `no-mud` and `eye`. | Ready |
+| [`residual-investigator`](residual-investigator/SKILL.md) | Manual investigation doctrine and evidence compiler (`casefile`, `bullseye`, `residual-lab` installed into `~/.local/bin/` by `./install.sh`) for omission and lifecycle bugs. | Ready |
+| [`audit-file`](audit-file/SKILL.md) | Three-pass read-only single-file tech-debt audit (`local` → `connections` → `resolve`): isolate, correlate with real app connections, resolve unverified questions into owner decisions and a final safe patch set. | Ready |
+| [`lessons`](lessons/SKILL.md) | Distilled universal catalog of hard-won lessons from past sessions; project-specific ops notes in `lessons/references/project-ops.md`; full war stories in `~/.claude/lessons-archive.md`. | Ready |
+| [`extract`](extract/SKILL.md) | Surgical decomposition of a monolith source file into dependency-ordered, behavior-preserving files. | Ready |
+| [`plan-handoff`](plan-handoff/SKILL.md) / [`plan-build`](plan-build/SKILL.md) | End a planning session with a zero-context `PLAN-<slug>.md`; start a build session from it (`disable-model-invocation: true`). | Ready |
+| [`afterburn`](afterburn/SKILL.md) | Hostile post-completion audit in the same session: three task readings, done-claim prosecution against Claude Code's transcript and git (HELD requires a counter-case), two-armed revert check, hot-context dump, test-proven fixes, one isolated `afterburn/swing-*` structural swing (`--no-swing` skips it), and a machine-linted record. Needs `~/.agents/skills/afterburn/scripts/afterburn.py`. | Ready, 3.0 not yet run on a real task |
+| [`cold-read`](cold-read/SKILL.md) | Test a finished handoff: a read-only reader (`cold-reader` agent) resumes its work on paper and spot-checks its claims. Claude Code only for now. | Ready |
 
-Evaluated third-party tools, not adopted: `handoff-compact` mod — see `EVAL-2026-11-05-handoff-compact.md`.
+Historical handoffs and evaluation logs live under `docs/archive/`.
 
 ---
 
 ## The only two commands you need
 
-Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-skills` on the droplet).
+Run them from inside the repo folder (`~/jan25/agent-skills` on the Mac, `/root/agent-skills` on the droplet).
 
 ```bash
 ./sync.sh                      # get the latest from GitHub and send yours up
@@ -45,16 +43,16 @@ Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-
 ```
 
 ```bash
-./install.sh                   # connect every skill to Claude Code, agy and Codex
+./install.sh                   # connect every skill, subagent, and ~/.local/bin CLI wrapper
 ```
 
 **When to run which:**
 
 - **Sat down at a machine:** `./sync.sh`
 - **Finished editing a skill:** `./sync.sh "what I changed"`
-- **Added a new skill folder, or set up a new machine:** `./install.sh`
+- **Added, removed, or renamed a skill folder, or set up a new machine:** `./install.sh`
 
-`install.sh` is safe to run any time. It skips links that are already right. If something else is in the way, it moves it to `~/.local/share/agent-skills/replaced/<time>/` and never deletes it. It moves it out of the skill folder because a leftover copy there would still load as a second copy of the skill.
+`install.sh` is safe to run any time. It skips links that are already right, prunes dangling links for skills removed from this repo, and installs `~/.local/bin/` wrappers for bundled CLIs (`fracture-review`, `casefile`, `bullseye`, `residual-lab`). If something unrelated is in the way, it moves it to `~/.local/share/agent-skills/replaced/<time>/` and never deletes it.
 
 ---
 
@@ -63,15 +61,15 @@ Run them from inside the repo folder (`~/agent-skills` on the Mac, `/root/agent-
 **Mac:**
 
 ```bash
-git clone git@github.com:Skidudeaa/agent-skills.git ~/agent-skills
-cd ~/agent-skills && ./install.sh
+git clone git@github.com:Skidudeaa/agent-skills.git ~/jan25/agent-skills
+cd ~/jan25/agent-skills && ./install.sh
 ```
 
 If the clone fails with "Permission denied (publickey)", the Mac has no GitHub
 SSH key. Use this instead:
 
 ```bash
-gh repo clone Skidudeaa/agent-skills ~/agent-skills
+gh repo clone Skidudeaa/agent-skills ~/jan25/agent-skills
 ```
 
 If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
@@ -118,7 +116,7 @@ To compact ongoing work, enter `/compact-session` in Claude Code or Antigravity,
    Steps for the agent go here.
    ```
 
-   The folder name and `name:` must match. Keep `SKILL.md` under 24 KB, which is agy's limit. Put longer material in a `references/` folder and link to it from `SKILL.md`.
+   The folder name and `name:` must match. Keep `SKILL.md` under 24 KB, which is agy's limit. Put longer material in a `references/` folder and link to it from `SKILL.md`. Reference bundled scripts via `~/.agents/skills/<skill>/...` so moving the repo checkout never breaks commands or hooks.
 
 3. Connect it and share it:
 
@@ -150,12 +148,13 @@ To compact ongoing work, enter `/compact-session` in Claude Code or Antigravity,
 
 | Thing | Location |
 |---|---|
-| This repo | `~/agent-skills` (Mac), `/root/agent-skills` (droplet), private on GitHub |
-| Shared skill hub (Codex and agy read it; older links point into it) | `~/.agents/skills/<skill>` → this repo |
+| This repo | `~/jan25/agent-skills` (Mac), `/root/agent-skills` (droplet), private on GitHub |
+| Shared skill hub (portable path used by scripts & hooks) | `~/.agents/skills/<skill>` → this repo |
 | Claude Code skill links | `~/.claude/skills/<skill>` → this repo |
 | agy skill links | `~/.gemini/config/skills/<skill>` → this repo |
 | Codex skill links | `~/.codex/skills/<skill>` → this repo |
 | Claude Code agents a skill ships | `~/.claude/agents/<name>.md` → `<skill>/<name>.md` in this repo (e.g. `cold-read/cold-reader.md`) |
+| Bundled CLI wrappers | `~/.local/bin/{fracture-review,casefile,bullseye,residual-lab}` → `~/.agents/skills/...` |
 
 Edit the files in this repo, never through the links' targets somewhere else. The links mean there is only one copy.
 
@@ -174,7 +173,7 @@ If you'd rather give up and keep GitHub's version, run `git rebase --abort && gi
 **A skill doesn't show up in Claude Code or agy.**
 1. Run `./install.sh`.
 2. Restart the agent, or type `/skills reload` inside `agy`.
-3. Check that the folder has a `SKILL.md` whose `name:` matches the folder name.
+3. Check that the folder has a `SKILL.md` whose `name:` matches the folder name and stays under 24 KB.
 
 **"Permission denied" when running a script.**
 Run `chmod +x install.sh sync.sh`.

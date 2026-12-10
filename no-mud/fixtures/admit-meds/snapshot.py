@@ -25,11 +25,24 @@ sys.path.insert(0, str(tree))
 spec = importlib.util.spec_from_file_location("falsifier", tree / "tests/playwright/admit_meds_ui_falsifier.py")
 h = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h)
-check_spec = importlib.util.spec_from_file_location("check", HERE.parents[1] / "check.py")
-check = importlib.util.module_from_spec(check_spec)
-check_spec.loader.exec_module(check)
-
 from playwright.sync_api import sync_playwright  # noqa: E402
+
+
+def settle(page, limit_ms: int = 15000) -> None:
+    page.evaluate(
+        """async (limitMs) => {
+          const t0 = performance.now();
+          await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, limitMs))]);
+          const busy = () => document.getAnimations().filter(
+            a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime));
+          let quiet = performance.now();
+          while (performance.now() - quiet < 300 && performance.now() - t0 < limitMs) {
+            await new Promise(r => requestAnimationFrame(r));
+            if (busy().length) quiet = performance.now();
+          }
+        }""",
+        limit_ms,
+    )
 
 FREEZE_JS = """
 async () => {
@@ -81,14 +94,14 @@ with sync_playwright() as p:
         h.read_list(live, h.PASTE)
         live.mouse.move(0, 0)  # the click on #am-read leaves the pointer hovering a dose chip
         live.evaluate("document.activeElement?.blur()")
-        check.settle(live)
+        settle(live)
         before = shot(live)
         html = live.evaluate(FREEZE_JS)
         out = HERE / f"{name}.html"
         out.write_text(html)
         static = browser.new_page(viewport={"width": 1440, "height": 900})
         static.goto(out.as_uri(), wait_until="load")
-        check.settle(static)
+        settle(static)
         after = shot(static)
         diff = ImageChops.difference(before, after).convert("L").point(lambda v: 255 if v > 2 else 0) \
             if before.size == after.size else None

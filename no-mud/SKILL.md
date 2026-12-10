@@ -1,6 +1,6 @@
 ---
 name: no-mud
-description: Use for any UI design, restyle, visual polish, color/theme/depth/contrast/typography change, or new screen in the owner's web apps (somaCURA/somaNotes, Dark Roast apps, others). Sets the quality bar and the verification the owner requires before he sees anything. Pairs with phind-ui, which owns the Dark Roast stack and scaffolding; this skill owns the bar and the proof.
+description: Use for any UI design, restyle, visual polish, color/theme/depth/contrast/typography change, or new screen in the owner's web apps (somaCURA/somaNotes, Dark Roast apps, others). Owns the owner's visual quality bar and required proof; pairs with halfhull (layout/mock gate), phind-ui (Dark Roast stack), and eye (the unified Playwright 1.58.0 pixel/DOM measurement engine).
 ---
 
 # No mud
@@ -32,12 +32,14 @@ Never: unlabeled primary or destructive icons, placeholder text as the only labe
 ## The proof (run every time, before showing the owner)
 
 1. **Render with safe data.** Synthetic or de-identified content only, never a live patient record. Use the app's local harness or a demo record. A production login is fine when the project keeps a mock-patient account for it (somaNotes: the dr_smith login in `data/config/smoke_ne_login.json`).
-2. **Run `no-mud check`** on the old and the new render and keep its output. It lives next to this file (`~/.claude/skills/no-mud/check.py`; needs `uv`, Playwright 1.57 Chromium):
+2. **Run `eye check`** on the old and the new render (unified Playwright 1.58.0 engine — enforces every no-mud gate in one tool: surface separation `BLENDED`, text floor `LOW_CONTRAST` & 5% regression `TEXT_DIMMER`, warm dark surface wash `WASH`, and enabled-vs-disabled button distinction `DISABLED_LOOKALIKE`):
+   ```bash
+   # Before editing (clean tree records the baseline automatically):
+   ~/.agents/skills/eye/eye.py check OLD_URL_OR_FILE --focus SEL [--storage-state auth.json] [--wait-for SEL]
+   # After editing (or pass --ref OLD_URL_OR_FILE on a dirty tree):
+   ~/.agents/skills/eye/eye.py check NEW_URL_OR_FILE --focus SEL [--ref OLD_URL_OR_FILE] [--storage-state auth.json] [--wait-for SEL]
    ```
-   uv run ~/.claude/skills/no-mud/check.py OLD_URL_OR_FILE --record /tmp/before.json [--state auth.json] [--ready SEL] --max-text N
-   uv run ~/.claude/skills/no-mud/check.py NEW_URL_OR_FILE --baseline /tmp/before.json [--state auth.json] [--ready SEL] --max-text N
-   ```
-   Set `--max-text` to the count of sub-4.5:1 runs the old page already had. It fails on: surfaces 1-10 dE apart or identical surface fills (gate A), text below 4.5:1 or any text group more than 5% dimmer than before (gate B), active buttons with labels below 4.5:1 or no visible difference from their disabled state (gate C). Rows dimmed with opacity, and controls sharing their panel's fill, are reported, not failed. `uv run ~/.claude/skills/no-mud/tests/test_check.py` proves it still rejects the known-bad v1 and accepts v2.1. It does not see borders, gradients, shadows, hover/focus or overlays, so a control sharing its panel's fill needs its edge checked by eye.
+   Rows dimmed with opacity (`DIMMED_TEXT`), controls sharing their panel's fill with a visible edge >= 6, and buttons with no disabled style at all (< 1 dE) are reported, not failed. Keep the `proof` line verbatim in your reply. `eye` does not judge hover/focus or taste without `--review`; inspect the crops by eye and add `--review` + `~/.agents/skills/eye/eye_codex.py` when visual judgment is needed.
 3. **Look, old and new side by side, at 100%, on the content rows.** Ask specifically: does a fill pull everything into one tone? Is any text dimmer? Does any active control look disabled? Did a region collapse into its neighbour? Sample pixels when unsure; your eyes on screenshots are weak at subtle tone, so tone and contrast claims need numbers.
 4. **Write the critique before the owner sees anything**: what you looked for, what you found, what you are unsure of. Then show it.
 5. **Show it where he can see it.** The owner often works in a terminal on the droplet and cannot see images you read. Serve them (e.g. `timeout 3600 python3 -m http.server <port> --bind <tailscale-ip> --directory <dir>`) or give a path he can open, and say which image is old and which is new.

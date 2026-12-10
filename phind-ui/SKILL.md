@@ -1,6 +1,6 @@
 ---
 name: phind-ui
-description: Build or restyle AI-assistant and operational web UI on the owner's Dark Roast stack — React 19 + Vite + TypeScript on the dark-roast-theme operational-interface kernel (ConversationShell, --oi-* roles, conformance checker) plus @dark-roast/companion-ui (response cards, composer frame, proposal review, context inspector, code blocks), governed by the interaction grammar salvaged from Phind and CodeCompanion. Use whenever building any chat interface, AI/agent panel, LLM streaming view, accept/reject or diff-review flow, context/source inspector, status monitor, or dark developer tool for this owner, or when asked to "use Dark Roast", "the companion UI", "the Phind UI", "make the chat look good", or scaffold a new UI project — even if no package is named. Packages are vendored inside the skill (no npm registry copy exists), so it works on any machine with Node 20.19+. Supersedes the old phind-ux skill.
+description: Build or restyle AI-assistant and operational web UI on the owner's Dark Roast stack — React 19 + Vite + TypeScript on the dark-roast-theme operational-interface kernel (ConversationShell, --oi-* roles, conformance checker) plus @dark-roast/companion-ui (response cards, composer frame, proposal review, context inspector, code blocks), governed by the interaction grammar salvaged from Phind and CodeCompanion. Use whenever building any chat interface, AI/agent panel, LLM streaming view, accept/reject or diff-review flow, context/source inspector, status monitor, or dark developer tool for this owner, or when asked to "use Dark Roast", "the companion UI", "the Phind UI", "make the chat look good", or scaffold a new UI project — even if no package is named. Packages are vendored inside the skill (no npm registry copy exists), so it works on any machine with Node 20.19+.
 ---
 
 # Phind UI (Dark Roast stack)
@@ -20,7 +20,7 @@ Neither package is on the npm registry. Always install from `vendor/`; never `np
 - **New app:** `scripts/scaffold.sh <dir>` writes a React + Vite + TS app, pins both tarballs under `<dir>/vendor/`, loads the fonts, bridges the companion palette, and builds. It starts from `assets/companion/App.tsx`, a composition that already passes conformance and axe at 360 and 1280px. Keep its anatomy; replace everything marked `REPLACE`. `--kernel-only` gives the minimal kernel starter instead. `--theme <id>` picks a palette; the default is `night-shift`, the owner's featured skin.
 - **Existing React/Vite app:** `scripts/adopt.sh <project>` installs both packages and the fonts and copies `companion-bridge.css`. It prints the entry imports in the required order; you wire them.
 - **App with its own palette** (e.g. Dialectic's `--color-*`): skip the Dark Roast palette and mapping imports. Write one `@layer oi.mapping { .oi-root { --oi-…: var(--your-token) } }` file instead, as described in `references/adoption.md`.
-- **Server-rendered or no React:** use the kernel's static path (`npx dark-roast-theme init ui --template static`, then `check` and `assets --check`). See `references/adoption.md`.
+- **Server-rendered or no React:** use the kernel's static path (`npx dark-roast-theme init ui --template static`, then `check` and `assets --check`). See `references/adoption.md`. For a standalone HTML/CSS project with no Dark Roast dependency, see `references/standalone-fallback.md`.
 - **Not web** (SwiftUI, TUI): apply the grammar only. There is no adapter.
 
 ## Grammar: non-negotiable defaults
@@ -59,7 +59,7 @@ Component APIs for both packages are in `references/components.md`.
 4. `document.fonts.check('16px "DM Sans"')` is `true`.
 5. Look at screenshots at both widths. Checks miss clipped cards and doubled focus rings.
 6. The grammar checklist: context routes, both chat intents, per-hunk + all resolution, stop keeps partial, placeholder teaches `@`/`/`, no role labels.
-7. Then the `/no-mud` proof, which owns the visual bar: `no-mud check` on the old and new render (surfaces, text, buttons), a side-by-side look at the content, and a written critique before the owner sees anything.
+7. Then run `~/.agents/skills/eye/eye.py check` against the `/no-mud` visual bar (surfaces, text contrast & 5% ratchet, warm wash, disabled-control distinction), inspect the crops side by side, and write the critique before the owner sees anything.
 
 ## Serving
 

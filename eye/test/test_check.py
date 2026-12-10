@@ -51,7 +51,7 @@ run, r = check(APP / "planted.html", "--focus", "#overlap")
 ok("text collision", "TEXT_OVERLAP" in codes(r, "FAIL"), codes(r))
 run, r = check(APP / "planted.html", "--focus", "#tiny")
 ok("visible overflow past its surface", "OVERFLOW" in codes(r, "FAIL"), codes(r))
-run, r = check(APP / "planted.html", "--focus", "#note")
+run, r = check(APP / "planted.html", "--focus", "#note", cwd=SCRATCH)
 ok("low contrast note", "LOW_CONTRAST" in codes(r, "FAIL"), codes(r))
 
 print("clean UIs stay silent, including the attached verifier's false alarms")
@@ -172,7 +172,7 @@ moved = r["outside"]["moves"] if r["outside"] else []
 ok("table moved 12px is named", any(m["moved_px"] == [0, 12] and any("table" in e for e in m["examples"]) for m in moved), moved[:2])
 
 print("the proof shows what it saw and decided")
-run, r = check(APP / "planted.html", "--focus", "#note")
+run, r = check(APP / "planted.html", "--focus", "#note", cwd=SCRATCH)
 pd = Path(r["proof"]["html"]).parent
 ok("proof page, composite, page view, crops and coverage written",
    all((pd / f).is_file() for f in ("proof.html", "proof.png", "page.jpg", "clean.png", "tagged.png", "coverage.png", "meta.json")), sorted(x.name for x in pd.iterdir()))
@@ -209,7 +209,7 @@ run, r = check(f"http://127.0.0.1:{rs.server_port}/strip", "--ref", f"http://127
 ok("a --ref that lands on a login page is an alarm too", r and any(a.startswith("--ref Redirected") for a in r["alarms"]), r and r["alarms"])
 run, r2 = check(f"http://127.0.0.1:{rs.server_port}/strip", "--focus", "#blank")
 ok("a focused element showing nothing is still an alarm", any("no visible text" in a for a in r2["alarms"]), r2["alarms"])
-run, r2 = check(APP / "turn2.html", "--focus", ".filter-bar input")
+run, r2 = check(APP / "turn2.html", "--focus", ".filter-bar input", cwd=SCRATCH)
 ok("a field labelled only by its placeholder is not 'no text'", not r2["alarms"] and r2["context"]["seen"]["focus_text"] == "Filter by bed or problem", (r2["alarms"], r2["context"]["seen"]))
 ok("eye_out ignores itself in any repo", (Path(r["proof"]["html"]).parent.parent / ".gitignore").read_text().strip() == "*")
 rs.shutdown()
@@ -225,7 +225,7 @@ ok("eye serve lists every check, newest first, with verdict and alarms",
 ok("eye serve page polls the feed", "feed.json" in index and "Follow latest" in index, index[:200])
 proof_page = urllib.request.urlopen(f"http://127.0.0.1:{port}/{feed[0]['id']}/proof.html", timeout=5).read().decode()
 ok("eye serve serves each proof", "Where it looked" in proof_page, proof_page[:200])
-run, r = check(APP / "planted.html", "--focus", "#note")
+run, r = check(APP / "planted.html", "--focus", "#note", cwd=SCRATCH)
 ok("with the server up, check prints the live link", r["proof"]["feed"] == f"http://127.0.0.1:{port}/#{r['proof']['entry']}", r["proof"])
 srv.terminate(); srv.wait(timeout=10)
 

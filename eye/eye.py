@@ -696,7 +696,8 @@ SAME_FILL, SEP_MIN, EDGE_MIN = 1.0, 10.0, 6.0
 DIMMER = 0.95  # no-mud gate B: a text group more than 5% dimmer than the clean render fails.
 WASH_CHROMA, WASH_RISE, DARK_L = 6.5, 3.0, 30.0  # CIELAB: a warm dark surface, and how much warmer than its baseline is a wash.
 FAIL_CODES = {"BLENDED", "LOW_CONTRAST", "INVISIBLE_TEXT", "CLIPPED", "OVERFLOW", "TEXT_OVERLAP",
-              "DRIFT", "UNEVEN_GAPS", "PADDING_DRIFT", "PAGE_OVERFLOW", "TEXT_DIMMER", "WASH"}
+              "DRIFT", "UNEVEN_GAPS", "PADDING_DRIFT", "PAGE_OVERFLOW", "TEXT_DIMMER", "WASH",
+              "DISABLED_LOOKALIKE"}
 
 SURVEY_JS = r"""({focus, cap}) => {
   const root = focus ? document.querySelector(focus) : document.body;
@@ -756,6 +757,39 @@ SURVEY_JS = r"""({focus, cap}) => {
     && (!el.checkVisibility || el.checkVisibility({checkVisibilityCSS: true, visibilityProperty: true}))
     && !!cut([r.x, r.y, r.width, r.height], viewOf(el, false));
   const opacityOf = el => { let v = 1; for (let a = el; a; a = a.parentElement) v *= parseFloat(getComputedStyle(a).opacity); return v; };
+  // Paint compositor for no-mud Gate C (enabled vs forced-disabled button visual distinction).
+  const pCtx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+  const pCache = new Map();
+  const pRgba = css => { if (!pCache.has(css)) { pCtx.clearRect(0, 0, 1, 1); pCtx.fillStyle = 'rgba(0,0,0,0)';
+      pCtx.fillStyle = css; pCtx.fillRect(0, 0, 1, 1); const d = pCtx.getImageData(0, 0, 1, 1).data;
+      pCache.set(css, [d[0], d[1], d[2], d[3] / 255]); } return pCache.get(css); };
+  const pNone = [0, 0, 0, 0], pRoot = {k: 1, m: [0, 0, 0], loc: [255, 255, 255], fill: pNone};
+  const pOver = (c, u) => [0, 1, 2].map(i => c[3] * c[i] + (1 - c[3]) * u[i]);
+  const pShown = (s, c) => c.map((v, i) => s.k * v + s.m[i]);
+  const pEnter = (p, cs) => { if (cs.display === 'contents') return {...p, fill: pNone};
+    const o = parseFloat(cs.opacity), fill = cs.visibility === 'visible' ? pRgba(cs.backgroundColor) : pNone;
+    return {k: p.k * o, m: p.m.map((v, i) => v + p.k * (1 - o) * p.loc[i]), loc: pOver(fill, p.loc), fill}; };
+  const pStates = new Map();
+  const pState = el => { if (!el) return pRoot;
+    if (!pStates.has(el)) pStates.set(el, pEnter(pState(el.parentElement), getComputedStyle(el)));
+    return pStates.get(el); };
+  const BUTTON_SEL = 'button, input[type=button], input[type=submit], input[type=reset], [role=button]';
+  const probeDisabled = el => {
+    if (!el.matches(BUTTON_SEL) || el.matches(':disabled,[aria-disabled=true]')) return null;
+    const look = () => { const c = getComputedStyle(el), s = pEnter(pState(el.parentElement), c);
+      return {label: pShown(s, pOver(pRgba(c.color), s.loc)), fill: pShown(s, s.loc)}; };
+    const enabled = look();
+    const saved = ['disabled', 'aria-disabled', 'style'].map(a => el.getAttribute(a));
+    const put = (a, v) => v === null ? el.removeAttribute(a) : el.setAttribute(a, v);
+    el.setAttribute('style', (saved[2] ?? '') + ';transition:none!important');
+    if ('disabled' in el) el.disabled = true;
+    el.setAttribute('aria-disabled', 'true');
+    const disabled = look();
+    put('disabled', saved[0]);
+    put('aria-disabled', saved[1]);
+    getComputedStyle(el).color;
+    put('style', saved[2]);
+    return {enabled, disabled}; };
   const describe = (el, depth) => {
     const cs = getComputedStyle(el), r = el.getBoundingClientRect();
     if (!visible(el, cs, r)) return null;
@@ -774,7 +808,8 @@ SURVEY_JS = r"""({focus, cap}) => {
       centered: cs.textAlign === 'center' || cs.justifyContent === 'center' || cs.alignItems === 'center' && cs.flexDirection === 'column', disabled: el.matches(':disabled,[aria-disabled=true]'), text,
       placeholder: el.matches('input,textarea') && !el.value && !!el.placeholder, size: parseFloat(cs.fontSize), weight: parseInt(cs.fontWeight) || 400,
       color: el.matches('input,textarea') && !el.value && el.placeholder ? getComputedStyle(el, '::placeholder').color : cs.color,
-      opacity: opacityOf(el), covered, flow: cs.position === 'static' || cs.position === 'relative' || cs.position === 'sticky', clip: null, truncated: false, overflow: null};
+      opacity: opacityOf(el), covered, flow: cs.position === 'static' || cs.position === 'relative' || cs.position === 'sticky', clip: null, truncated: false, overflow: null,
+      disabled_probe: probeDisabled(el)};
     if (raw.length) { const c = clipper(el), s = surfaceOf(el), box = raw.reduce((a, t) => [Math.min(a[0], t[0]), Math.min(a[1], t[1]), Math.max(a[2], t[0] + t[2]), Math.max(a[3], t[1] + t[3])], [1e9, 1e9, -1e9, -1e9]);
       if (c) { const b = c.getBoundingClientRect(), right = b.right - (parseFloat(getComputedStyle(c).borderRightWidth) || 0), bottom = b.bottom - (parseFloat(getComputedStyle(c).borderBottomWidth) || 0);
         const side = box[2] > right + 1 && box[0] < right - 1 ? 'right' : box[3] > bottom + 1 && box[1] < bottom - 1 ? 'bottom' : null;
@@ -1013,6 +1048,13 @@ def audit_node(arr, node, kids, s, tokens):
             flag("CLIPPED", f"text cut off at the {node['clip']}.")
     if node["overflow"]:
         flag("OVERFLOW", f"text runs past the {node['overflow']} of its surface.")
+    if node.get("disabled_probe") and not node.get("context"):
+        en, dis = node["disabled_probe"]["enabled"], node["disabled_probe"]["disabled"]
+        d_label = round(delta_e(en["label"], dis["label"]), 1)
+        d_fill = round(delta_e(en["fill"], dis["fill"]), 1)
+        facts["disabled_probe"] = {"label_dE": d_label, "fill_dE": d_fill, "has_style": max(d_label, d_fill) >= SAME_FILL}
+        if SAME_FILL <= max(d_label, d_fill) < SEP_MIN:
+            flag("DISABLED_LOOKALIKE", f"enabled and disabled states look too close (label dE {d_label}, fill dE {d_fill}). Separate by at least dE {SEP_MIN:g}.")
     if tokens:
         for label, color in (("fill", fill), ("text", from_hex(facts["text"]["fg"]) if "text" in facts else None)):
             if color:
