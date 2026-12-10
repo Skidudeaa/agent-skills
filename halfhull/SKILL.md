@@ -41,8 +41,9 @@ written; `python3` in front works too.
 
 ## First use in a repository
 
-Run this from the repository root. It is safe to run again and never
-overwrites a file.
+Run this anywhere inside the repository; it sets up at the git root, where the
+gate keeps its state. It is safe to run again and never replaces a file's
+contents.
 
     ~/.agents/skills/halfhull/halfhull.py init
 
@@ -108,11 +109,14 @@ tell the user its two Direction lines are a starting guess for them to correct.
        ~/.agents/skills/halfhull/halfhull.py verify <screen> <build-url>
 
    It captures the build with the settings stored in the spec, so mock and
-   build are always captured the same way. It reports where the build sits
-   higher or lower than the mock, and numbered drift regions, each with a
-   crop: mock on the left, build on the right, full size. Open the crops, not
-   the full pages. A full-page image is scaled down when you read it and hides
-   exactly the drift you are looking for.
+   build are always captured the same way. It reports numbered drift regions,
+   each with a reason and a crop: mock on the left, build on the right, full
+   size. A region is a wrong surface, content out of place, ink in the wrong
+   colour, a line of type or a control at the wrong size, or spacing that
+   pushed what follows up or down. Anything the build adds past the end of the
+   mock is compared too. Open the crops, not the full pages. A full-page image
+   is scaled down when you read it and hides exactly the drift you are looking
+   for. Exit 1 means drift; exit 2 means the capture could not run.
 
    Compare layout geometry, grouping, spacing rhythm, token use and missing
    states. Fix real drift. Ignore different copy, sub-pixel and font-rendering
@@ -121,14 +125,16 @@ tell the user its two Direction lines are a starting guess for them to correct.
    used. Then report what still differs, with
    the crops, and stop. The user makes the final call on feel.
 
-   The measure is blind to states you did not open, hover and focus, motion
-   and tone. Run the no-mud proof on the build for tone and contrast.
+   The measure is blind to states you did not open, hover and focus, motion,
+   tone, and type size changes smaller than about a quarter. Run the no-mud
+   proof on the build for tone and contrast.
 
 7. **Clean up.** After the user accepts the build:
 
        ~/.agents/skills/halfhull/halfhull.py accept <screen>
 
-   Then delete `/mockups/<screen>/`.
+   Then delete the mocks: `/mockups/<screen>/` and its route, or
+   `.halfhull/mockups/<screen>/`.
 
 8. **Ban-list ratchet.** When the user rejects a variant or criticizes a mock,
    distill the mistake into one general rule and add it to the ban list in
@@ -149,6 +155,11 @@ tell the user its two Direction lines are a starting guess for them to correct.
   `phone:390x844` when the screen is used on a phone.
 - `--wait-for SELECTOR`: for data that arrives late.
 
+A screen that scrolls inside a pane (an app shell) is captured whole: the tool
+grows the window until the pane shows everything and prints `expanded`. If it
+prints `WARNING ... NOT in the capture`, part of the screen is missing from the
+image; say so when you report.
+
 The browser is the pinned Playwright build that eye uses. Once per machine:
 
     uvx playwright@1.58.0 install chromium
@@ -162,20 +173,27 @@ read its error and fix the cause; do not skip step 6.
 Codex. It does three things and nothing else:
 
 - While a board waits for the user's pick, it refuses edits to UI files
-  outside `mockups/`. The refusal says how to proceed.
+  that are not in a `mockups` folder or the `.halfhull/` scratch folder. The
+  refusal says how to proceed.
 - With no gate open, it reminds you of this skill once per session, on the
   first UI file you edit.
 - While you build an approved variant, it stays silent.
 
-It reads the editing tools and the shell writes agents use in their place
-(`>` redirects, `tee`, `sed -i`). A script that writes files is invisible to
-it. It lets everything through if it cannot run. `HALFHULL_UI` narrows what counts as a UI file, for
-example `frontend/*,static/*`.
+It reads the editing tools and shell commands. For the shell its rule is
+blunt on purpose: a redirect into a UI file, or any command that is not
+plainly read-only and names one (`cp`, `mv`, `git checkout`, `sed -i`, a
+one-line script), counts as an edit. Reading, diffing and staging stay open.
+A script that writes files without naming them is invisible to it, and you
+can close the gate yourself with `drop` or `approve`; neither is yours to do
+without the user's word. It lets everything through if it cannot run.
+`HALFHULL_UI` narrows what counts as a UI file, for example
+`frontend/*,static/*`.
 
 ## Files this skill keeps in a repository
 
 - `DESIGN.md` - direction and the ban list.
 - `docs/halfhull/<screen>/` - approved mock PNGs and `spec.json`, committed.
 - `.halfhull/` - boards, scratch captures, verify proof, gate state and any
-  saved login. Git-ignored, because the login file holds live session cookies.
+  saved login. It ignores itself in git, because the login file holds live
+  session cookies.
 - `.claude/settings.json`, `.codex/hooks.json` - the edit guard registration.

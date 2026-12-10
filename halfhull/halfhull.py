@@ -33,6 +33,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -51,6 +52,7 @@ MAX_FIX_PASSES = 2
 # same layout stays quiet, a moved, missing or recoloured block does not.
 CELL = 16
 FILL_T = 14.0       # distance between a cell's fill (median RGB) in the mock and in the build
+INK_T = 60.0        # distance between the ink colour (text, icons) of a cell in the mock and in the build
 REACH = 2           # cells: content with nothing this near it in the other capture is out of place
 SAME_SHAPE = 0.30   # two variants whose content sits in the same cells, by Jaccard distance
 
@@ -72,6 +74,15 @@ def repo_root(start=None):
 
 def scratch(root):
     return root / os.environ.get("HALFHULL_DIR", ".halfhull")
+
+
+def ensure_scratch(root):
+    """The scratch folder ignores itself, so a saved login can never be staged whatever the repo's .gitignore says."""
+    folder = scratch(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / ".gitignore").exists():
+        (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+    return folder
 
 
 def spec_dir(root, screen):
@@ -98,7 +109,7 @@ def load_state(root):
 
 
 def save_state(root, state):
-    write_json(scratch(root) / "state.json", state)
+    write_json(ensure_scratch(root) / "state.json", state)
 
 
 def load_spec(root, screen):
@@ -160,6 +171,18 @@ def capture_settings(args):
     }
 
 
+SCROLLING_PANE = """() => {
+  let best = null;
+  for (const el of document.querySelectorAll('body, body *')) {
+    if (!/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
+    const hidden = el.scrollHeight - el.clientHeight;
+    if (hidden > 8 && el.clientHeight >= 200 && el.clientWidth >= innerWidth * 0.3 && (!best || hidden > best.hidden))
+      best = {hidden, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : el.classList.length ? '.' + el.classList[0] : '')};
+  }
+  return best;
+}"""
+
+
 def capture(jobs, cap):
     """jobs: [(url, {viewport name: output path})]. One browser; every page is captured the same way."""
     from playwright.sync_api import Error, sync_playwright
@@ -180,9 +203,9 @@ def capture(jobs, cap):
                 try:
                     response = page.goto(url, wait_until="load", timeout=30000)
                 except Error as exc:
-                    die("could not open %s\n%s" % (url, str(exc).splitlines()[0]), 1)
+                    die("could not open %s\n%s" % (url, str(exc).splitlines()[0]))
                 if response is not None and response.status >= 400:
-                    die("%s answered HTTP %d" % (url, response.status), 1)
+                    die("%s answered HTTP %d" % (url, response.status))
                 try:
                     # Data-driven screens finish loading; pages that hold a connection open stop at the cap.
                     page.wait_for_load_state("networkidle", timeout=cap["settle_ms"])
@@ -192,11 +215,27 @@ def capture(jobs, cap):
                     try:
                         page.wait_for_selector(cap["wait_for"], timeout=15000)
                     except Error:
-                        die('"%s" never appeared at %s' % (cap["wait_for"], url), 1)
+                        die('"%s" never appeared at %s' % (cap["wait_for"], url))
+                try:
+                    page.evaluate("document.fonts.ready.then(() => true)")
+                except Error:
+                    pass
+                # An app shell scrolls inside a pane, and a full-page capture stops at the window. Grow the
+                # window until the pane shows everything, or say plainly what the capture is missing.
+                pane = page.evaluate(SCROLLING_PANE)
+                if pane:
+                    page.set_viewport_size({"width": width, "height": height + pane["hidden"]})
+                    page.wait_for_timeout(150)
+                    left = page.evaluate(SCROLLING_PANE)
+                    print("expanded   scrolling pane %s by %dpx so the capture holds all of it" % (pane["what"], pane["hidden"]))
+                    if left:
+                        print("WARNING    %dpx inside %s still does not fit and is NOT in the capture." % (left["hidden"], left["what"]))
                 target = Path(outputs[name])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(target), full_page=True, animations="disabled", caret="hide")
                 print('looked at  %s  "%s"  %s %dx%d' % (page.url, page.title(), name, width, height))
+                if pane:
+                    page.set_viewport_size({"width": width, "height": height})
                 if page.url.split("#")[0].rstrip("/") != url.split("#")[0].rstrip("/"):
                     print("WARNING    redirected from %s. If that is a login page, pass --state." % url)
             context.close()
@@ -280,13 +319,45 @@ def _edges(lum):
     return (grad > 6).astype(np.float32)  # low enough to see a white card on an off-white page
 
 
-def _fill(img):
-    """Median colour of each cell: the surface, whatever text sits on it."""
+def _surface(img):
+    """Per cell: the fill (median colour, whatever text sits on it), how many pixels are ink (far from that
+    fill), the ink's mean colour, and the ink as a pixel mask."""
     import numpy as np
     h, w = img.shape[:2]
     rows, cols = -(-h // CELL), -(-w // CELL)
     padded = np.pad(img, [(0, rows * CELL - h), (0, cols * CELL - w), (0, 0)], mode="edge")
-    return np.median(padded.reshape(rows, CELL, cols, CELL, 3).transpose(0, 2, 1, 3, 4).reshape(rows, cols, -1, 3), axis=2)
+    pixels = padded.reshape(rows, CELL, cols, CELL, 3).transpose(0, 2, 1, 3, 4).reshape(rows, cols, -1, 3)
+    fill = np.median(pixels, axis=2)
+    ink = np.abs(_lum(pixels) - _lum(fill)[..., None]) > 40
+    count = ink.sum(axis=2)
+    colour = (pixels * ink[..., None]).sum(axis=2) / np.maximum(count, 1)[..., None]
+    mask = ink.reshape(rows, cols, CELL, CELL).transpose(0, 2, 1, 3).reshape(rows * CELL, cols * CELL)
+    return fill, count, colour, mask
+
+
+def _runs(flags):
+    """Start and end of every run of True in a 1-D array."""
+    import numpy as np
+    edges = np.diff(np.concatenate([[0], flags.astype(np.int8), [0]]))
+    return list(zip(np.flatnonzero(edges == 1).tolist(), np.flatnonzero(edges == -1).tolist()))
+
+
+def _resized(mask_mock, mask_build, shape):
+    """Cells where a line of ink is clearly taller or shorter in the build: type or a control changed size.
+    Different wording moves a line's height by a descender at most, so only a change of a quarter or more counts."""
+    import numpy as np
+    flags = np.zeros(shape, dtype=bool)
+    block = 10 * CELL  # wide enough to hold a whole word or figure: single glyphs differ in height, lines do not
+    for x0 in range(0, mask_mock.shape[1], block):
+        theirs = _runs(mask_build[:, x0:x0 + block].any(axis=1))
+        for top, bottom in _runs(mask_mock[:, x0:x0 + block].any(axis=1)):
+            tall = bottom - top
+            if not 12 <= tall <= 160:
+                continue
+            overlap, other = max(((min(bottom, b) - max(top, t), b - t) for t, b in theirs), default=(0, 0))
+            if overlap > 0 and abs(tall - other) >= 5 and abs(tall - other) / max(tall, other) >= 0.26:
+                flags[top // CELL:(bottom - 1) // CELL + 1, x0 // CELL:(x0 + block) // CELL] = True
+    return flags
 
 
 def _occupied(lum):
@@ -341,31 +412,53 @@ def _regions(flags):
 
 
 def drift(mock, build):
-    """Compare a build with its mock. Returns the flagged share of the page, its regions, and where the build shifted."""
+    """Compare a build with its mock. Returns the flagged share of the page, its regions, and where the build shifted.
+
+    A region is anything the build got wrong that a person would call drift: a surface with the wrong fill,
+    content out of place, ink of the wrong colour, a line of a different size, or spacing that moved what follows.
+    """
     import numpy as np
     width = min(mock.shape[1], build.shape[1])
     mock, build = mock[:, :width], build[:, :width]
-    lum_mock = _lum(mock)
-    offsets = _track(_profile(lum_mock), _profile(_lum(build)))
+    offsets = _track(_profile(_lum(mock)), _profile(_lum(build)))
+    # The build may run on past the end of the mock. Extend the mock with its last row (page background)
+    # so whatever the build has down there is compared too.
+    tail = build.shape[0] - (mock.shape[0] + int(offsets[-1]))
+    mock_h = mock.shape[0]
+    if tail > 0:
+        mock = np.concatenate([mock, np.repeat(mock[-1:], tail, axis=0)])
+        offsets = np.concatenate([offsets, np.full(tail, offsets[-1], dtype=offsets.dtype)])
     # Past the end of the build, compare against its last row: page background, usually.
     aligned = build[np.clip(np.arange(mock.shape[0]) + offsets, 0, build.shape[0] - 1)]
 
-    there, here = _occupied(lum_mock), _occupied(_lum(aligned))
+    there, here = _occupied(_lum(mock)), _occupied(_lum(aligned))
+    fill_m, count_m, ink_m, mask_m = _surface(mock)
+    fill_b, count_b, ink_b, mask_b = _surface(aligned)
+    apart = lambda one, two: np.sqrt(((one - two) ** 2).sum(axis=2))
     # Wrong surface: the fill differs. Cells with text in both are skipped, since glyphs skew the median.
-    flags = (np.sqrt(((_fill(mock) - _fill(aligned)) ** 2).sum(axis=2)) > FILL_T) & ~(there & here)
+    flags = (apart(fill_m, fill_b) > FILL_T) & ~(there & here)
     # Out of place: content in one capture with nothing near it in the other. Different wording stays near.
     flags |= (there & ~_near(here, REACH)) | (here & ~_near(there, REACH))
+    # Wrong ink: text or an icon in both, in a different colour.
+    flags |= (count_m >= 6) & (count_b >= 6) & (apart(ink_m, ink_b) > INK_T)
+    # Wrong size: a line of type or a control clearly taller or shorter.
+    flags |= _resized(mask_m, mask_b, flags.shape)
 
     regions = _regions(flags.tolist())
     for region in regions:
         region["shift"] = int(offsets[min(region["y"], len(offsets) - 1)])
+        region["why"] = "differs"
     shifts, previous = [], 0
     for y in np.flatnonzero(np.diff(offsets, prepend=0)):
-        shifts.append({"y": int(y), "by": int(offsets[y]) - previous})
+        step = int(offsets[y]) - previous
+        shifts.append({"y": int(y), "by": step})
+        if abs(step) >= 2:  # spacing is drift: the gap above this line grew or shrank
+            top = max(0, int(y) - 64)
+            regions.append({"cells": 10 ** 6, "x": 0, "y": top, "w": width, "h": 176, "shift": previous,
+                            "why": "spacing: from y=%d the build sits %dpx %s" % (y, abs(step), "lower" if step > 0 else "higher")})
         previous = int(offsets[y])
-    tail = build.shape[0] - (mock.shape[0] + int(offsets[-1]))
     return {"share": float(flags.mean()), "regions": sorted(regions, key=lambda r: (r["y"], r["x"])),
-            "shifts": shifts, "tail": int(tail), "mock_h": int(mock.shape[0]), "build_h": int(build.shape[0])}
+            "shifts": shifts, "tail": int(tail), "mock_h": int(mock_h), "build_h": int(build.shape[0])}
 
 
 def _font(size):
@@ -431,7 +524,7 @@ def cmd_shot(args):
     need_environment()
     root = repo_root()
     cap = capture_settings(args)
-    out = Path(args.out) if args.out else scratch(root)
+    out = Path(args.out) if args.out else ensure_scratch(root)
     outputs = {name: out / ("%s-%s.png" % (args.label, name)) for name, _, _ in cap["viewports"]}
     capture([(args.url, outputs)], cap)
     for path in outputs.values():
@@ -510,7 +603,7 @@ def cmd_board(args):
         die("every variant needs its one-line tradeoff. Missing: --tradeoff %s=..." % ", ".join(missing))
 
     cap = capture_settings(args)
-    folder = scratch(root) / args.screen
+    folder = ensure_scratch(root) / args.screen
     variants = {}
     for letter in VARIANTS:
         shots = {name: folder / ("%s-%s.png" % (letter, name)) for name, _, _ in cap["viewports"]}
@@ -599,7 +692,7 @@ def cmd_verify(args):
     cap["state"] = args.state or os.environ.get("HALFHULL_STATE") or None
     if spec["capture"].get("state") and not cap["state"]:
         die("the mock was captured signed in. Pass --state or set HALFHULL_STATE so the build is too.")
-    fresh = scratch(root) / args.screen / "capture"
+    fresh = ensure_scratch(root) / args.screen / "capture"
     shutil.rmtree(fresh, ignore_errors=True)
     shots = {name: fresh / ("build-%s.png" % name) for name, _, _ in cap["viewports"]}
     capture([(args.url, shots)], cap)
@@ -619,13 +712,11 @@ def cmd_verify(args):
         overview, shown = write_proof(approved, builds[name], result, out, name)
         worst = max(worst, len(result["regions"]))
         print("\n%s  mock %dx%d  build %dx%d" % (name, width, result["mock_h"], width, result["build_h"]))
-        for shift in result["shifts"]:
-            print("  shift    from y=%d the build sits %dpx %s. Regions below are compared at that offset."
-                  % (shift["y"], abs(shift["by"]), "lower" if shift["by"] > 0 else "higher"))
         if result["tail"] > 0:
-            print("  tail     the build runs %dpx past the end of the mock" % result["tail"])
+            print("  tail     the build runs %dpx past the end of the mock; that stretch is compared too" % result["tail"])
         for region in shown:
-            print("  #%d  x=%d y=%d w=%d h=%d  %s" % (region["tag"], region["x"], region["y"], region["w"], region["h"], region["crop"]))
+            print("  #%d  x=%d y=%d w=%d h=%d  %s  %s" % (region["tag"], region["x"], region["y"], region["w"], region["h"],
+                                                       region["why"], region["crop"]))
         hidden = len(result["regions"]) - len(shown)
         print("  drift    %.1f%% of the page in %d region%s%s" % (
             result["share"] * 100, len(result["regions"]), "" if len(result["regions"]) == 1 else "s",
@@ -637,10 +728,11 @@ def cmd_verify(args):
     fixes_used = int(entry.get("fixes", 0))
     print()
     if not worst:
-        print("verdict    no drift found. The measure is blind to states you did not open and to feel: show the user.")
+        print("verdict    no drift found. The measure is blind to states you did not open, hover and focus, type size\n"
+              "           changes under a quarter, and feel: show the user.")
     elif fixes_used < MAX_FIX_PASSES:
         print("verdict    drift found. Open each crop: mock on the left, build on the right. Fix real drift in\n"
-              "           layout, grouping, spacing and tokens; leave different copy and font rendering alone.\n"
+              "           layout, grouping, spacing, colour and size; leave different copy and font rendering alone.\n"
               "           Fix pass %d of %d may follow, then verify again." % (fixes_used + 1, MAX_FIX_PASSES))
     else:
         print("verdict    drift remains and both fix passes are used. Stop fixing. Report what still differs,\n"
@@ -689,7 +781,11 @@ def cmd_status(args):
 
 
 def cmd_init(args):
-    root = Path.cwd()
+    # The gate's state lives at the git root, so the setup goes there too, wherever this was run from.
+    root = repo_root()
+    if root != Path.cwd().resolve():
+        print("note     setting up at the repository root %s" % root)
+    ensure_scratch(root)
     if (root / "DESIGN.md").exists():
         print("kept     DESIGN.md (already exists)")
     else:
@@ -739,12 +835,54 @@ def cmd_init(args):
 
 # ---------------------------------------------------------------- edit guard (agent hook)
 
-def shell_writes(command):
-    """Files a shell command writes: redirect and tee targets, and files edited in place by sed or perl.
+READ_ONLY = {"cat", "head", "tail", "less", "more", "bat", "grep", "egrep", "rg", "ag", "ls", "tree", "wc", "diff", "cmp",
+             "file", "stat", "du", "open", "echo", "printf", "cd", "pwd", "test", "[", "which", "type", "curl", "wget",
+             "jq", "sort", "uniq", "cut", "tr", "nl", "realpath", "basename", "dirname", "md5", "shasum", "true"}
+GIT_READ_ONLY = {"diff", "log", "show", "status", "blame", "grep", "ls-files", "rev-parse", "branch", "fetch", "add",
+                 "commit", "push", "remote", "describe", "tag"}
+UI_PATH = re.compile(r"[\w./~@+-]+\.(?:%s)\b" % "|".join(sorted(e[1:] for e in UI_EXT)))
 
-    Agents reach for `cat > styles.css <<EOF` as readily as for an editing tool, so the guard reads those too.
-    Heredoc bodies are skipped: the HTML inside one is content, not a command.
-    """
+
+def _segment_writes(words):
+    """Files one simple command may write. A redirect target always counts. Beyond that the rule is deliberately
+    blunt: a command that is not plainly read-only and names a file is treated as writing it. cp, mv,
+    git checkout, sed -i and a python one-liner all change files, and listing every such tool is a losing game."""
+    targets, rest, skip = [], [], False
+    for index, word in enumerate(words):
+        if skip:
+            skip = False
+        elif word in (">", ">>", ">|", "&>", "&>>"):
+            targets += words[index + 1:index + 2]
+            skip = True
+        elif not (word and set(word) <= set("<>&()")):
+            rest.append(word)
+    while rest and (re.fullmatch(r"\w+=.*", rest[0]) or rest[0] in ("sudo", "time", "env", "command", "nohup", "exec")):
+        rest.pop(0)
+    if not rest:
+        return targets
+    name, args = os.path.basename(rest[0]), rest[1:]
+    if name == "git":
+        read_only = next((a for a in args if not a.startswith("-")), "") in GIT_READ_ONLY
+    elif name == "sed":
+        read_only = not any(a.startswith("--in-place") or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args)
+    elif name == "find":
+        read_only = not any(a in ("-delete", "-exec", "-execdir", "-ok") for a in args)
+    else:
+        read_only = name in READ_ONLY
+    plain = [a for a in args if not a.startswith("-") and "://" not in a]
+    if name in ("cp", "rsync", "install", "ln") and len(plain) >= 2:
+        # Only the destination is written. Copying a production file into mockups/ is how a mock starts.
+        sources, dest = plain[:-1], plain[-1]
+        targets += [dest] if Path(dest).suffix else [os.path.join(dest, os.path.basename(src)) for src in sources]
+    elif not read_only:
+        for arg in args:
+            if "://" not in arg:
+                targets += [arg] + UI_PATH.findall(arg)
+    return targets
+
+
+def shell_writes(command):
+    """Files a shell command may write. Heredoc bodies are skipped: the HTML inside one is content, not a command."""
     paths, until = [], None
     for line in command.splitlines():
         if until is not None:
@@ -754,10 +892,19 @@ def shell_writes(command):
         heredoc = re.search(r"<<-?\s*[\"']?(\w+)[\"']?", line)
         if heredoc:
             until, line = heredoc.group(1), line.replace(heredoc.group(0), " ")
-        paths += re.findall(r"""(?:>>?|\btee\s+(?:-a\s+)?)\s*["']?([^\s"'|;&<>()]+)""", line)
-        for part in re.split(r"[|;&]+", line):
-            if re.search(r"\b(?:sed|perl)\b.*\s-\w*i", part):
-                paths += re.findall(r"""[^\s"'=]+\.\w+""", part)
+        try:
+            lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            words = list(lexer)
+        except ValueError:  # an unclosed quote: a string that runs over several lines
+            words = line.split()
+        segment = []
+        for word in words + [";"]:
+            if word and set(word) <= set(";|&") and word not in ("&>", "&>>"):
+                paths += _segment_writes(segment)
+                segment = []
+            else:
+                segment.append(word)
     return paths
 
 
@@ -784,12 +931,18 @@ def is_ui(relative):
 
 def guard(event):
     """Decide one edit. Returns ("deny", reason), ("nudge", text) or None."""
-    root = repo_root(event.get("cwd") or os.getcwd())
+    here = Path(event.get("cwd") or os.getcwd())
+    root = repo_root(here)
+    scratch_at = rel(root, scratch(root))
     targets = []
     for raw in edited_paths(event):
-        path = Path(raw) if os.path.isabs(raw) else root / raw
-        relative = rel(root, path)
-        if is_ui(relative) and "mockup" not in relative.lower():
+        path = Path(os.path.expanduser(raw))
+        relative = rel(root, path if path.is_absolute() else here / path)
+        if os.path.isabs(relative) or relative == scratch_at or relative.startswith(scratch_at + os.sep):
+            continue  # outside this repository, or the skill's own scratch folder
+        if any("mockup" in part.lower() for part in Path(relative).parts[:-1]):
+            continue  # a mock: it lives in a folder named for it
+        if is_ui(relative):
             targets.append(relative)
     if not targets:
         return None
@@ -806,7 +959,7 @@ def guard(event):
     if any(e.get("status") == "approved" for e in state["screens"].values()):
         return None  # building an approved variant
     session = re.sub(r"[^A-Za-z0-9_-]", "", str(event.get("session_id") or "")) or "unknown"
-    marker = scratch(root) / "sessions" / session
+    marker = ensure_scratch(root) / "sessions" / session
     if marker.exists():
         return None
     marker.parent.mkdir(parents=True, exist_ok=True)
