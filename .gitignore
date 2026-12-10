@@ -2,5 +2,8 @@
 __pycache__/
 .omc/
 .abide/
+.claude/
+.halfhull/
 .pytest_cache/
 eye_out/
+eye/test/out_*/

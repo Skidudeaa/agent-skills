@@ -23,6 +23,6 @@ A handoff with every number checked still carried three instructions that would 
 
 A deterministic hook (`hook.sh`, self-test `test-hook.sh`) reminds the writer after any edit to a file named `handoff*.md`. Install on a new machine: `./install.sh` links the skill and the reader; merge this into the `hooks.PostToolUse` array of `~/.claude/settings.json` (do not replace existing hooks):
 ```json
-{"matcher": "Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "\"$HOME/agent-skills/cold-read/hook.sh\"", "timeout": 10}]}
+{"matcher": "Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "f=\"$HOME/.agents/skills/cold-read/hook.sh\"; [ ! -f \"$f\" ] || \"$f\"", "timeout": 10}]}
 ```
 Check it is there with `jq -e '.hooks.PostToolUse[] | select(.matcher=="Write|Edit|MultiEdit")' ~/.claude/settings.json`, run `test-hook.sh`, then prove it live: in a new session write a file named `handoff-x.md` and look for "Handoff edited" in context.

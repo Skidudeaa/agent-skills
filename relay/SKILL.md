@@ -13,7 +13,7 @@ Mission: $ARGUMENTS
 
 You are the orchestrator of a two-collaborator relay. The designer controls the implementation. The verifier controls measurement. You control the relay and the completion gates. Produce artifacts and evidence instead of status messages. Do not create a rival implementation. Do not restart completed work. Begin execution now. Do not return only a plan.
 
-The tool is `scripts/relay.py` beside this file; `relay` below means `python3 ~/.claude/skills/relay/scripts/relay.py`. It is the only writer of the ledger. It rejects any handoff that breaks the contract and writes nothing on rejection. Your judgment routes; the tool enforces.
+The tool is `scripts/relay.py` beside this file; `relay` below means `python3 ~/.agents/skills/relay/scripts/relay.py`. It is the only writer of the ledger. It rejects any handoff that breaks the contract and writes nothing on rejection. Your judgment routes; the tool enforces.
 
 ## Three Pillars, applied to a relay
 

@@ -4,24 +4,22 @@
 import argparse
 import json
 import os
-import shlex
 import stat
 import tempfile
 from pathlib import Path
 
 
-SKILL = Path(__file__).resolve().parents[1]
+HUB_HOOK = '$HOME/.agents/skills/trust-but-verify/scripts/hook.py'
+LEGACY_MARKER = "trust-but-verify/scripts/hook.py"
 EDIT = "apply_patch|Edit|MultiEdit|Write|NotebookEdit|Bash"
 EVENTS = {
     "codex": {
         "UserPromptSubmit": None,
-        "PreToolUse": None,
         "PostToolUse": f"^({EDIT}|update_plan)$",
         "Stop": None,
     },
     "claude": {
         "UserPromptSubmit": None,
-        "PreToolUse": None,
         "PostToolUse": f"^({EDIT}|ExitPlanMode)$",
         "PostToolUseFailure": f"^({EDIT}|ExitPlanMode)$",
         "Stop": None,
@@ -30,12 +28,19 @@ EVENTS = {
 
 
 def registration(host):
-    command = f"python3 {shlex.quote(str(SKILL / 'scripts' / 'hook.py'))} {host}"
+    command = f'f="{HUB_HOOK}"; [ ! -f "$f" ] || python3 "$f" {host}'
     hook = {"type": "command", "command": command, "timeout": 10}
     return {
         event: {"hooks": [hook], **({"matcher": matcher} if matcher else {})}
         for event, matcher in EVENTS[host].items()
     }
+
+
+def _is_ours(entry, host):
+    if not isinstance(entry, dict) or entry.get("type") != "command":
+        return False
+    cmd = entry.get("command") or ""
+    return LEGACY_MARKER in cmd and cmd.rstrip().endswith(f" {host}")
 
 
 def install(host, target):
@@ -46,18 +51,34 @@ def install(host, target):
     if not isinstance(settings, dict) or not isinstance(settings.setdefault("hooks", {}), dict):
         raise ValueError(f"Expected a settings object with a hooks object in {target}")
     changed = False
-    for event, group in registration(host).items():
+    desired = registration(host)
+
+    # Remove stale or moved trust-but-verify entries for this host (including legacy PreToolUse
+    # and hardcoded checkout paths) before inserting the canonical guarded hub registration.
+    for event, groups in list(settings["hooks"].items()):
+        if not isinstance(groups, list):
+            continue
+        expected = desired.get(event)
+        for group in groups[:]:
+            if expected is not None and group == expected:
+                continue
+            hooks = group.get("hooks")
+            if not isinstance(hooks, list):
+                continue
+            kept = [h for h in hooks if not _is_ours(h, host)]
+            if len(kept) != len(hooks):
+                changed = True
+                if kept:
+                    group["hooks"] = kept
+                else:
+                    groups.remove(group)
+        if not groups and event not in desired:
+            del settings["hooks"][event]
+
+    for event, group in desired.items():
         groups = settings["hooks"].setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"Expected an array for {event} in {target}")
-        if host == "claude" and event == "PreToolUse":
-            hook = group["hooks"][0]
-            for old in groups[:]:
-                if old.get("matcher") == "^ExitPlanMode$" and hook in old.get("hooks", []):
-                    old["hooks"].remove(hook)
-                    if not old["hooks"]:
-                        groups.remove(old)
-                    changed = True
         if group not in groups:
             groups.append(group)
             changed = True

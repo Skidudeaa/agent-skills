@@ -13,9 +13,7 @@ demotion pass, and emits `report.md` plus a `fix-brief.md` you can implement.
 
 ## Locating the CLI
 
-Use `adjudicate` if it is on PATH. Fallback: `<clone>/.venv/bin/adjudicate` wherever
-this repository is checked out (the skill file you are reading lives at
-`<clone>/skills/adjudicate/SKILL.md`, so the binary is two directories up).
+Use `adjudicate` on PATH (installed at `~/.local/bin/adjudicate` on the Mac and `/root/.local/bin/adjudicate` on the droplet). If it is not on PATH, look for `<adjudicate-repo>/.venv/bin/adjudicate` where the `adjudicate` CLI repo is checked out (e.g. `~/jan25/fableBatch/.venv/bin/adjudicate` on the Mac).
 
 Requires `ANTHROPIC_API_KEY` (or an `ant auth login` profile) in the environment.
 

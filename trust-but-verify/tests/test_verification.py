@@ -110,12 +110,22 @@ class VerificationTest(unittest.TestCase):
             self.assertNotIn("Exit code 1", note)
             self.assertEqual(self.fire("Stop", host, last_assistant_message="The log has no completion entry."), {})
 
-    def test_registration_migrates_only_our_legacy_plan_matcher(self):
+    def test_registration_migrates_legacy_paths_and_drops_dead_pretooluse(self):
         path = self.root / "settings.json"
         other = {"type": "command", "command": "existing"}
-        own = registration("claude")["PreToolUse"]["hooks"][0]
-        path.write_text(json.dumps({"keep": 42, "hooks": {"PreToolUse": [
-            {"matcher": "^ExitPlanMode$", "hooks": [other, own]}]}}))
+        stale_claude = {"type": "command", "command": "python3 /old/agent-skills/trust-but-verify/scripts/hook.py claude", "timeout": 10}
+        stale_codex = {"type": "command", "command": "python3 /old/agent-skills/trust-but-verify/scripts/hook.py codex", "timeout": 10}
+        path.write_text(json.dumps({
+            "keep": 42,
+            "hooks": {
+                "PreToolUse": [
+                    {"matcher": "^ExitPlanMode$", "hooks": [other, stale_claude]},
+                    {"hooks": [stale_claude]},
+                    {"hooks": [stale_codex]},
+                ],
+                "Stop": [{"hooks": [stale_claude]}, {"hooks": [stale_codex]}],
+            },
+        }))
         for host in ("codex", "claude"):
             install(host, path)
             once = path.read_bytes()
@@ -123,9 +133,12 @@ class VerificationTest(unittest.TestCase):
             self.assertEqual(once, path.read_bytes())
         settings = json.loads(once)
         self.assertEqual(settings["keep"], 42)
-        groups = settings["hooks"]["PreToolUse"]
-        self.assertEqual(groups[0], {"matcher": "^ExitPlanMode$", "hooks": [other]})
-        self.assertEqual(groups[1:], [registration(h)["PreToolUse"] for h in ("codex", "claude")])
+        self.assertEqual(settings["hooks"]["PreToolUse"], [{"matcher": "^ExitPlanMode$", "hooks": [other]}])
+        self.assertEqual(settings["hooks"]["Stop"], [registration(h)["Stop"] for h in ("codex", "claude")])
+        for host in ("codex", "claude"):
+            cmd = registration(host)["Stop"]["hooks"][0]["command"]
+            self.assertIn("$HOME/.agents/skills/trust-but-verify/scripts/hook.py", cmd)
+            self.assertNotIn("PreToolUse", registration(host))
 
 
 if __name__ == "__main__":
