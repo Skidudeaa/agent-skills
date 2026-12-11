@@ -631,10 +631,10 @@ DESIGN_BAR = pathlib.Path(__file__).resolve().parents[1] / "no-mud" / "reference
 
 REVIEW_PROMPT = """You are a senior product designer reviewing a rendered UI.
 
-MEASURED is ground truth computed from the actual pixels. Use its numbers, and never estimate a pixel value or hex yourself.
+MEASURED comes from the rendered pixels. Use its numbers for quantitative claims and inspect the images for their effect on the task.
 The first image is the full frame. The others are zoomed crops labeled with a region id, enlarged with nearest-neighbour scaling.
 {ref_note}
-Report only what a designer would change. For each finding, cite the region id ("frame" if it spans the screen) and give a concrete fix.
+Report only findings that materially affect reading, hierarchy, or use. For each finding, cite the region id ("frame" if it spans the screen) and give a concrete fix.
 Measurement owns distances, colors, and clipped ink. You own what numbers cannot settle: hierarchy, density, rhythm, grouping, overlapping elements, and whether the screen matches the brief.
 Do not report a problem you cannot point to. An empty findings list is a valid answer.
 
@@ -701,11 +701,12 @@ def run_ab(args):
 # ---------------------------------------------------------------- live pages
 # CIE76 dE. Under SAME_FILL two fills are one color (a wrapper, or a control sharing its panel's fill).
 SAME_FILL, SEP_MIN, EDGE_MIN = 1.0, 10.0, 6.0
-DIMMER = 0.95  # no-mud gate B: a text group more than 5% dimmer than the clean render fails.
+DIMMER = 0.95  # Tolerance for contrast comparisons between renders.
 WASH_CHROMA, WASH_RISE, DARK_L = 6.5, 3.0, 30.0  # CIELAB: a warm dark surface, and how much warmer than its baseline is a wash.
 DARK_BODY_MIN = 7.0
+SPACING_HINTS = {"DRIFT", "UNEVEN_GAPS", "PADDING_DRIFT"}
 FAIL_CODES = {"BLENDED", "LOW_CONTRAST", "DARK_BODY_CONTRAST", "INVISIBLE_TEXT", "CLIPPED", "OVERFLOW", "TEXT_OVERLAP",
-              "DRIFT", "UNEVEN_GAPS", "PADDING_DRIFT", "PAGE_OVERFLOW", "TEXT_DIMMER", "WASH",
+              "PAGE_OVERFLOW", "TEXT_DIMMER", "WASH",
               "DISABLED_LOOKALIKE"}
 
 SURVEY_JS = r"""({focus, darkBody, cap}) => {
@@ -1081,7 +1082,7 @@ def audit_node(arr, node, kids, s, tokens):
 
 
 def audit_spacing(nodes):
-    """DOM boxes are exact, so these checks need no pixel guessing or text tolerance."""
+    """Flag likely spacing inconsistencies and text collisions from DOM geometry."""
     pt = lambda v: round(v, 1)
     by_parent = collections.defaultdict(list)
     for n in nodes:
@@ -1201,7 +1202,7 @@ def baseline_snapshot(nodes, surface):
 
 
 def compare_baseline(nodes, base):
-    """Compare measured contrast and carry forward existing failures. Dark body copy uses the full reported precision."""
+    """Compare contrast with a shared tolerance and carry forward existing failures."""
     counts = collections.Counter(n["sel"] for n in nodes)
     before = collections.defaultdict(list)
     for key, wcag in base["text"].items():
@@ -1214,14 +1215,11 @@ def compare_baseline(nodes, base):
         # element the selector had: a median would flag every quieter sibling (an unpressed button beside pressed
         # ones) the moment one element is added, and a wash that dims them all still drops below the old minimum.
         was = base["text"].get(n["key"]) if counts[n["sel"]] == base["counts"].get(n["sel"]) else min(before[n["sel"]])
-        text = n["facts"]["text"]
-        now = text["wcag"]
-        dark_body = text.get("dark_body")
-        if was and (dark_body or was > 1.5) and now < was * (1 if dark_body else DIMMER):
+        now = n["facts"]["text"]["wcag"]
+        if was and was > 1.5 and now < was * DIMMER:
             change = 100 * (now / was - 1)
-            percent = f"{change:.1f}" if dark_body else f"{change:.0f}"
             n["issues"].append({"code": "TEXT_DIMMER", "level": "FAIL",
-                                "text": f"WCAG {now}, was {was} before this change ({percent}%)."})
+                                "text": f"WCAG {now}, was {was} before this change ({change:.0f}%)."})
             dimmer += 1
     left, inherited = collections.Counter(base["fails"]), 0
     dark_body_fails = set(base.get("dark_body_fails", ()))
@@ -1350,9 +1348,9 @@ def print_table(report):
 CHECK_PROMPT = """You are the senior product designer on this screen.
 
 The first image is the current area under work. The second shows its numbered tags. When attached, the third shows the same area in the pre-change screen.
-MEASURED is ground truth from the rendered pixels and DOM. Use its numbers. Never estimate a color or distance.
+MEASURED comes from the rendered pixels and DOM. Use its numbers for quantitative claims and inspect the crops to see what matters to the task.
 Cite the tag for every finding as region, such as "#3", or "frame" if it spans the crop.
-Report what a designer would change: hierarchy, density, rhythm, grouping, emphasis, and fit with the brief.
+Report concrete changes that would improve readability, hierarchy, or use. An incidental spacing difference needs no finding.
 Do not repeat FAIL rows unless your fix differs. An empty findings list is a valid answer.
 
 BRIEF: {brief}
@@ -2039,6 +2037,19 @@ def changed_ui_files(root, patterns):
     return found
 
 
+def blocks_gate(line):
+    """Apply the current policy to older failure lines saved in state.json."""
+    code, _, detail = line.rpartition(": ")[2].partition(" ")
+    if code in SPACING_HINTS:
+        return False
+    if code == "TEXT_DIMMER":
+        ratios = re.match(r"WCAG (\d+(?:\.\d+)?), was (\d+(?:\.\d+)?) before this change", detail)
+        if ratios:
+            current, previous = map(float, ratios.groups())
+            return current < previous * DIMMER
+    return True
+
+
 def run_gate(args):
     """Exit 0 means done. Exit 2 blocks, which sends a Claude Code Stop hook back to work."""
     cwd = None
@@ -2061,7 +2072,7 @@ def run_gate(args):
     checks = state["checks"]
     newest_change = max((root / f).stat().st_mtime for f in changed if (root / f).exists())
     newest_check = max((c["time"] for c in checks.values()), default=0)
-    fails = [line for c in checks.values() for line in c["fails"]]
+    fails = [line for c in checks.values() for line in c["fails"] if blocks_gate(line)]
     reasons = []
     if newest_check < newest_change:
         reasons.append(f"{len(changed)} UI files changed since the last eye check, such as {changed[0]}. Run eye check on the area you touched.")

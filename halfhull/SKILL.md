@@ -77,11 +77,10 @@ tell the user its two Direction lines are a starting guess for them to correct.
        ~/.agents/skills/halfhull/halfhull.py board <screen> "http://localhost:5173/mockups/<screen>/{v}" \
          --tradeoff a="..." --tradeoff b="..." --tradeoff c="..."
 
-   Read its `looked at` lines first: a login page or an error page there means
-   nothing below counts. It then compares the layouts. Recolors do not count:
-   if it prints `SAME SHAPE` for a pair, replace one of the two and run it
-   again. It writes one self-contained page, `.halfhull/<screen>/board.html`,
-   with the three variants side by side at every viewport.
+   Check the `looked at` lines for the intended screen. The tool writes one
+   self-contained board at `.halfhull/<screen>/board.html`. Treat `SAME SHAPE`
+   as a cue to look at the captures. Offer meaningful layout choices and
+   replace blank or genuinely redundant variants.
 
    Show the user the board where they can see it. On their Mac, `open` it. On
    a server, serve the folder over the tailnet the way no-mud's proof step 5
@@ -103,7 +102,7 @@ tell the user its two Direction lines are a starting guess for them to correct.
 5. **Build.** Implement only the approved variant in production files. Follow
    `DESIGN.md` and never do anything on its ban list. no-mud's bar applies.
 
-6. **Verify, 2 fix passes at most.**
+6. **Verify the approved layout.**
 
        ~/.agents/skills/halfhull/halfhull.py verify <screen> <build-url>
 
@@ -113,16 +112,14 @@ tell the user its two Direction lines are a starting guess for them to correct.
    size. A region is a wrong surface, content out of place, ink in the wrong
    colour, a line of type or a control at the wrong size, or spacing that
    pushed what follows up or down. Anything the build adds past the end of the
-   mock is compared too. Open the crops, not the full pages. A full-page image
-   is scaled down when you read it and hides exactly the drift you are looking
-   for. Exit 1 means drift; exit 2 means the capture could not run.
+   mock is compared too. Inspect differences in the crops at actual size.
+   Exit 1 means the tool flagged differences for review. Exit 2 means the
+   capture could not run.
 
-   Compare layout geometry, grouping, spacing rhythm, token use and missing
-   states. Fix real drift. Ignore different copy, sub-pixel and font-rendering
-   differences; chasing them wastes the user's time. The tool counts the fix
-   passes (reading an unchanged build again is free) and says when both are
-   used. Then report what still differs, with
-   the crops, and stop. The user makes the final call on feel.
+   Fix differences that change the chosen layout, reading order, or workflow.
+   Use up to two fix passes for material drift. Stop once the intended design
+   works. Give the user any material remaining differences and the relevant
+   crops so they can make the final call.
 
    Report Halfhull drift against the approved mock and Eye results against
    the pre-change screen. For a new screen, report the absolute Eye results.

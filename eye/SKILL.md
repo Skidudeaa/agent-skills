@@ -5,7 +5,7 @@ description: Audit rendered pixels and review tagged screenshots using the owner
 
 # eye
 
-Never judge color, contrast, spacing, or alignment from a screenshot or from CSS. Run this and work from its numbers.
+Measure colors, contrast, and layout on the actual render. Use the screenshot and the user's task to decide which findings matter. Apply the owner's explicit targets where they fit the change.
 
 ## The loop for web UI
 
@@ -15,15 +15,11 @@ Run it as an executable. uv builds its pinned environment, so a directory's Pyth
 ~/.agents/skills/eye/eye.py check http://localhost:3000/dashboard --focus ".filter-bar"
 ```
 
-0. **Before your first edit**, check the area once. With no uncommitted UI files, that render becomes the baseline every later check compares against. Its FAILs are the screen's existing debt, not yours. Skip this and every FAIL counts against you. When the tree is already dirty, pass `--ref` with the page as it was before (a saved copy, a git worktree, or the live server) and it serves as the baseline instead.
-1. Drive the page into the state under review first: open menu, focused field, empty list, longest string.
-2. After each edit, check the same area with the same options. Open `tagged-crop.png` and `clean-crop.png`, and design from the picture.
-3. Read the table. `#N` in the table is `#N` in the picture, and each row names the selector to edit.
-4. Fix every `FAIL`. `INHERITED` is debt the committed screen already had. It does not block, but do not make it worse. Treat `warn` as a design call.
-5. Read `OUTSIDE FOCUS`. It names what your edit moved elsewhere on the page.
-6. Run it again. Exit 0 means no new blocking findings in the measured area. Resolve any page identity alarms before relying on the result.
-
-Do not claim a color, a lift, or a contrast the table contradicts. A verdict is not done until the exit code says so.
+0. **Before your first edit**, check the area once. A clean UI tree records a baseline. When the tree is already dirty, use `--ref` with the pre-change page from a saved copy, worktree, or live server.
+1. Drive the page into the affected state. Check important widths and interactions that the change could affect.
+2. Check the build with the same options. Read the clean and tagged crops. The numbers in the table match the tags, and `OUTSIDE FOCUS` shows changes elsewhere on the page.
+3. Confirm the page and state, then inspect the findings. Fix real regressions and misses against explicit requirements. Treat inherited findings as existing context and spacing warnings as clues. If a blocking reading looks wrong, recheck the render and report a confirmed tool limitation if it persists.
+4. Rerun the affected check after a material fix. Exit 0 means no new blocking findings in the measured area. Share the final proof and any material open issue.
 
 ## Show the owner what you saw
 
@@ -31,7 +27,7 @@ Every check writes a proof page showing the whole page with the checked area box
 
 - The table's `looked at` line comes first. If it names the wrong page, a login screen, or the wrong element, stop: nothing below it counts.
 - `ALARM` lines (redirected, `--focus` matched several elements, no baseline on a dirty tree) mean the check may have looked at the wrong thing. Resolve them before reading any FAIL.
-- Put the `proof` line in your reply after every check, verbatim. It is a live link when `eye serve` runs on that machine, otherwise a local `proof.html`.
+- Include the final `proof` link when reporting the check. It points to the live feed when `eye serve` is running, otherwise to the local `proof.html`.
 - `eye_out/proof/proof.png` is one image of banner + where it looked + tagged crop. Open it yourself before you report.
 
 Live feed, once per machine, only when the owner wants it: it shows every agent's screenshots to the tailnet,
@@ -48,7 +44,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 
 ## Options
 
-- `--ref URL_OR_HTML`: the page before the change, rendered the same way. Replaces the clean-tree baseline: text dimmer than it fails, a warm tint against it fails, and its own FAILs are inherited.
+- `--ref URL_OR_HTML`: use a pre-change page rendered the same way as the baseline. Matching existing failures can be inherited.
 - `--click SEL`, repeatable: open a menu or modal before checking.
 - `--hover SEL`: check the hover state.
 - `--dark`: emulate dark mode. `--viewport 390x844`: check a phone width.
@@ -64,13 +60,13 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `fill A on B  dE  edge`: rendered fill, what sits behind it, separation, and the strongest border or shadow line.
 - `text A on B  Lc  WCAG`: rendered text color, APCA, and WCAG.
 - `FAIL BLENDED`: fills 1-10 dE apart read as one tone, and a border does not rescue them (owner ruling, see no-mud). Either step the fill to dE 10 or more, or share the parent's fill exactly and keep a visible edge of 6. Shadowed elements need that edge.
-- `FAIL TEXT_DIMMER`: text more than 5% lower in WCAG contrast than the baseline render, even above the floor. With `--dark-body`, a drop at the reported precision (two decimals) fails for matching body copy.
-- `FAIL DARK_BODY_CONTRAST`: measured copy selected by `--dark-body` below 7:1. Eye can inherit the finding for matching existing copy. A measured decrease still fails as `TEXT_DIMMER`. New copy must meet the floor.
+- `FAIL TEXT_DIMMER`: text more than 5% lower in WCAG contrast than the baseline render, even above the floor. The same tolerance applies to `--dark-body` comparisons.
+- `FAIL DARK_BODY_CONTRAST`: measured copy selected by `--dark-body` below 7:1. Eye can inherit the finding for matching existing copy. New copy and previously compliant copy must meet the floor.
 - `FAIL WASH`: a warm dark surface (L under 30, chroma over 6.5) that gained 3 chroma or more against the baseline, or sits outside `--tokens`. With neither a baseline nor tokens it only warns, so an intentionally warm theme never blocks.
 - `FAIL LOW_CONTRAST`: under WCAG 4.5 or Lc 40. Large text and placeholders need WCAG 3 and Lc 30.
 - `FAIL DISABLED_LOOKALIKE`: an enabled button/control has a disabled style (`:disabled` or `[aria-disabled=true]`) within 1–10 dE of its enabled state (no-mud Gate C). Separate enabled and disabled states by at least 10 dE in label or fill. Controls with no disabled style at all (< 1 dE) are not failed.
 - `FAIL CLIPPED`, `OVERFLOW`, `TEXT_OVERLAP`: text cut off, past its surface, or colliding.
-- `FAIL DRIFT`, `UNEVEN_GAPS`, `PADDING_DRIFT`: repeated components that disagree by 1px or more.
+- `warn DRIFT`, `UNEVEN_GAPS`, `PADDING_DRIFT`: geometry clues for repeated components. Inspect them when alignment affects the result or the brief calls for exact geometry.
 - `warn DIMMED_TEXT`: generic text under the floor with an ancestor’s opacity below 1. Review it against no-mud. The explicit dark-body floor also applies to copy dimmed by opacity.
 - `warn WEAK_CONTRAST`, `TRUNCATED`, `CSS_MISMATCH`, `OFF_TOKEN`: real, but a judgment call.
 - `baseline` line: when the clean render was recorded, how much text got dimmer, and how many FAILs were inherited.
@@ -83,13 +79,13 @@ For `check`, exit 0 means the pixel audit has no new FAIL, exit 1 indicates a me
 
 `eye gate` exits 0 only when no UI file changed since the last check and no check is still failing. Inherited FAILs do not block. Backend-only changes pass, and so does a directory that is not a git repo. The gate uses only the standard library, so plain `python3` runs it anywhere.
 
-Run it by hand or from any pre-done script:
+Run it by hand or use it in a project that has opted into an automated check:
 
 ```bash
 python3 ~/.agents/skills/eye/eye.py gate
 ```
 
-Claude Code: add a Stop hook to a web project's own `.claude/settings.json`, not the global one. Untracked HTML or TS files in unrelated repos would block every session there. Exit 2 sends the agent back to work. After 4 identical blocks it stops blocking and asks for a human.
+For an opted-in web project, Claude Code can run this as a Stop hook in the project's `.claude/settings.json`. Exit 2 sends the agent back to work. After four identical blocks it asks for a human.
 
 ```json
 {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 ~/.agents/skills/eye/eye.py gate --hook"}]}]}}

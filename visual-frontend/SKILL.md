@@ -28,7 +28,7 @@ On macOS and Linux, the launcher reads `MINIMAX_API_KEY` or the owner-only file 
 
 ## Prove the result in the browser
 
-Run Eye against the pre-change screen with the same focus, viewport, and interaction state. Pass `--dark-body` with the body-copy selector on a dark render. For a new screen, run the absolute checks. Use a separate output folder per viewport or state. If Halfhull applies, run its fidelity check against the approved mock. Inspect controls, task-critical text, and narrow layouts at actual size against the owner’s design bar.
+Run Eye against the pre-change screen with the same focus, viewport, and interaction state. Apply `--dark-body` when the task affects body-copy readability on a dark screen. For a new screen, run the absolute checks. Use a separate output folder per viewport or state when several are relevant. If Halfhull applies, compare the build with the approved mock. Inspect the affected controls and content at actual size against the owner’s design bar.
 
 For the independent judgment, add `--review` and a short brief with the task and intended reading order. For example, on an existing screen in its default state:
 
@@ -38,6 +38,6 @@ For the independent judgment, add `--review` and a short brief with the task and
 ~/.agents/skills/eye/eye_codex.py "$packet"
 ```
 
-Use the packet path printed by Eye. Inspect the proof image and the saved Codex findings. If a material issue surfaces, send the failing tags or crops back to M4 with the relevant source, integrate the correction and rerun the affected checks.
+Use the packet path printed by Eye. Inspect the proof image and the saved Codex findings. Send material findings back to M4 with the relevant crop and source, then rerun the affected check after integrating a correction. Stop once the task works, the request’s requirements are met, and the affected render holds up.
 
-Give the owner the actual page and state, the rendered before and after, the proof link, the measured verdict, what the independent review found, and any unverified states. Preserve the `proof` line from Eye. A candidate with pixel passes still needs visual judgment.
+Give the owner the page and state, the final proof, and the independent review's material findings. Note any remaining issue or unverified state that could change their decision.

@@ -698,8 +698,8 @@ def cmd_board(args):
         same = distance < SAME_SHAPE
         print("shape      %s vs %s  layout distance %.2f%s" % (one, two, distance, "  SAME SHAPE" if same else ""))
         if same:
-            notes.append("Variants %s and %s share one layout (distance %.2f, where 0 is identical). "
-                         "A recolour or new copy is not a different variant." % (one, two, distance))
+            notes.append("Variants %s and %s have a similar shape (distance %.2f). "
+                         "Check whether the captures give the user different layouts to choose from." % (one, two, distance))
 
     board = folder / "board.html"
     write_board(board, args.screen, cap, variants, notes)
@@ -712,7 +712,7 @@ def cmd_board(args):
     save_state(root, state)
     print("board      %s" % board)
     if notes:
-        print("REPLACE    a variant before showing the board: %s" % " ".join(notes))
+        print("REVIEW     %s Replace any blank or genuinely redundant variant." % " ".join(notes))
     print("next       Show the user the board and the three tradeoffs, then stop and wait for their pick.\n"
           "           Production UI files are locked until they choose. Edits under mockups/ stay open.")
 
@@ -826,12 +826,12 @@ def cmd_verify(args):
         print("verdict    no drift found. The measure is blind to states you did not open, hover and focus, type size\n"
               "           changes under a quarter, and feel: show the user.")
     elif fixes_used < MAX_FIX_PASSES:
-        print("verdict    drift found. Open each crop: mock on the left, build on the right. Fix real drift in\n"
-              "           layout, grouping, spacing, colour and size; leave different copy and font rendering alone.\n"
-              "           Fix pass %d of %d may follow, then verify again." % (fixes_used + 1, MAX_FIX_PASSES))
+        print("verdict    drift flagged. Open the crops with the mock on the left and build on the right.\n"
+              "           Fix differences that change the approved design or how it works.\n"
+              "           Fix pass %d of %d is available for a material issue." % (fixes_used + 1, MAX_FIX_PASSES))
     else:
-        print("verdict    drift remains and both fix passes are used. Stop fixing. Report what still differs,\n"
-              "           with the crops, and let the user make the call.")
+        print("verdict    drift remains and both fix passes are used. Report any material difference\n"
+              "           with the relevant crop and let the user make the call.")
     sys.exit(1 if worst else 0)
 
 

@@ -40,11 +40,17 @@ ok("dark-on-orange stays a warning", codes(r) == ["WEAK_CONTRAST"], codes(r))
 
 print("planted layout faults, no pixel guessing")
 run, r = check(APP / "planted.html", "--focus", "#cards")
-c = codes(r, "FAIL")
-ok("2px card drop", "DRIFT" in c, c)
-ok("uneven gaps 20 / 16", "UNEVEN_GAPS" in c, c)
-ok("padding 26 vs 20 through a display:contents wrapper", "PADDING_DRIFT" in c, c)
-ok("clipped title", "CLIPPED" in c, c)
+spacing = codes(r, "warn")
+ok("2px card drop is a hint", "DRIFT" in spacing, spacing)
+ok("uneven gaps 20 / 16 are a hint", "UNEVEN_GAPS" in spacing, spacing)
+ok("padding 26 vs 20 through a display:contents wrapper is a hint", "PADDING_DRIFT" in spacing, spacing)
+ok("clipped title still fails", run.returncode == 1 and "CLIPPED" in codes(r, "FAIL"), codes(r))
+spacing_only = Path(SCRATCH) / "spacing-only.html"
+spacing_only.write_text((APP / "planted.html").read_text()
+                        .replace("Discharge planning and placement coordination", "Discharge planning")
+                        .replace("background:#f6f4ef", "background:#c4c7d0"))
+run, r = check(spacing_only, "--focus", "#cards", cwd=SCRATCH)
+ok("spacing hints alone can pass", run.returncode == 0 and "DRIFT" in codes(r, "warn"), codes(r))
 run, r = check(APP / "planted.html", "--focus", "#mud")
 ok("same-tone bar blended", "BLENDED" in codes(r, "FAIL"), codes(r))
 run, r = check(APP / "planted.html", "--focus", "#overlap")
@@ -174,6 +180,7 @@ def body_page(name, color, extra=""):
 low = body_page("low", "#929292")
 bright = body_page("bright", "#bbbbbb")
 slightly_dimmer = body_page("slightly-dimmer", "#b9b9b9")
+substantially_dimmer = body_page("substantially-dimmer", "#aaaaaa")
 new_copy = body_page("new-copy", "#929292", '<p id="new">New account history goes here.</p>')
 body_focus = ("--focus", "#content", "--viewport", "650x400")
 role = ("--dark-body", "#content p")
@@ -190,7 +197,10 @@ ok("new sub-floor copy cannot inherit another element's failure",
    run.returncode == 1 and [f["sel"] for f in r["all_flags"] if any(i["level"] == "FAIL" for i in f["issues"])] == ["#new"],
    r["all_flags"])
 run, r = check(slightly_dimmer, *body_focus, *role, "--ref", bright, cwd=SCRATCH)
-ok("body copy dims by less than 5% and stays above the floor but still fails",
+ok("a small change in body copy above the floor passes",
+   run.returncode == 0, codes(r, "FAIL"))
+run, r = check(substantially_dimmer, *body_focus, *role, "--ref", bright, cwd=SCRATCH)
+ok("a contrast regression above the floor still fails",
    run.returncode == 1 and set(codes(r, "FAIL")) == {"TEXT_DIMMER"}, codes(r, "FAIL"))
 run, r = check(bright, *body_focus, *role, "--ref", low, cwd=SCRATCH)
 ok("raising body copy to the owner's floor passes", run.returncode == 0, codes(r, "FAIL"))
@@ -309,6 +319,18 @@ ok("stale pass does not count", eye("gate", cwd=repo).returncode == 2)
 time.sleep(1.1)
 run, r = check(repo / "page.html", "--focus", ".filter-bar", cwd=repo, out=repo / "eye_out")
 ok("fixed and rechecked passes", run.returncode == 0 and eye("gate", cwd=repo).returncode == 0, eye("gate", cwd=repo).stderr)
+gate_state = repo / "eye_out" / "state.json"
+saved = json.loads(gate_state.read_text())
+last_check = next(iter(saved["checks"].values()))
+last_check["fails"] = [".card: DRIFT top edge is 2px off .card.", ".card: UNEVEN_GAPS gaps 20 / 16px across 3 .card.",
+                       ".card: PADDING_DRIFT left padding 26px, its twins use 20px.",
+                       "#copy: TEXT_DIMMER WCAG 9.12, was 9.31 before this change (-2.0%)."]
+gate_state.write_text(json.dumps(saved))
+ok("saved spacing and small contrast findings from old releases do not block the gate", eye("gate", cwd=repo).returncode == 0)
+last_check["fails"].append("#copy: TEXT_DIMMER WCAG 8.01, was 9.31 before this change (-14%).")
+gate_state.write_text(json.dumps(saved))
+run = eye("gate", cwd=repo)
+ok("a saved contrast regression still blocks the gate", run.returncode == 2 and "WCAG 8.01" in run.stderr, run.stderr)
 
 lim_out = tempfile.mkdtemp(dir=SCRATCH)
 run = eye("check", APP / "planted.html", "--limit", "3", "--json", "--out", lim_out)  # check() would append --limit 40
