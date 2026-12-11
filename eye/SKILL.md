@@ -21,7 +21,7 @@ Run it as an executable. uv builds its pinned environment, so a directory's Pyth
 3. Read the table. `#N` in the table is `#N` in the picture, and each row names the selector to edit.
 4. Fix every `FAIL`. `INHERITED` is debt the committed screen already had. It does not block, but do not make it worse. Treat `warn` as a design call.
 5. Read `OUTSIDE FOCUS`. It names what your edit moved elsewhere on the page.
-6. Run it again. Exit 0 means no new FAIL and no text dimmer than before. It does not mean the design is good.
+6. Run it again. Exit 0 means no new blocking findings in the measured area. Resolve any page identity alarms before relying on the result.
 
 Do not claim a color, a lift, or a contrast the table contradicts. A verdict is not done until the exit code says so.
 
@@ -52,6 +52,7 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `--click SEL`, repeatable: open a menu or modal before checking.
 - `--hover SEL`: check the hover state.
 - `--dark`: emulate dark mode. `--viewport 390x844`: check a phone width.
+- `--dark-body SEL`: apply no-mud’s 7:1 floor to body copy on a dark render. Choose a CSS selector for the copy or its prose container. Eye includes inline descendants and measures the visible text in the focused area. Add `--dark` separately when the page needs dark-mode emulation. Use the same selector on the old and new page. If the selector covers no painted body text on the current page, the check exits 2.
 - `--wait-for SEL`: wait for data to load.
 - `--storage-state auth.json`: logged-in apps. Create it once with `uvx playwright@1.58.0 codegen --save-storage=auth.json URL`.
 - `--tokens tokens.json`: warn on colors outside the token set. A warm dark surface outside the palette fails as a wash.
@@ -63,13 +64,14 @@ Pick `--focus` from the code you just wrote. It takes any CSS selector. Keep it 
 - `fill A on B  dE  edge`: rendered fill, what sits behind it, separation, and the strongest border or shadow line.
 - `text A on B  Lc  WCAG`: rendered text color, APCA, and WCAG.
 - `FAIL BLENDED`: fills 1-10 dE apart read as one tone, and a border does not rescue them (owner ruling, see no-mud). Either step the fill to dE 10 or more, or share the parent's fill exactly and keep a visible edge of 6. Shadowed elements need that edge.
-- `FAIL TEXT_DIMMER`: text more than 5% lower in WCAG contrast than the baseline render, even above the floor.
+- `FAIL TEXT_DIMMER`: text more than 5% lower in WCAG contrast than the baseline render, even above the floor. With `--dark-body`, a drop at the reported precision (two decimals) fails for matching body copy.
+- `FAIL DARK_BODY_CONTRAST`: measured copy selected by `--dark-body` below 7:1. Eye can inherit the finding for matching existing copy. A measured decrease still fails as `TEXT_DIMMER`. New copy must meet the floor.
 - `FAIL WASH`: a warm dark surface (L under 30, chroma over 6.5) that gained 3 chroma or more against the baseline, or sits outside `--tokens`. With neither a baseline nor tokens it only warns, so an intentionally warm theme never blocks.
 - `FAIL LOW_CONTRAST`: under WCAG 4.5 or Lc 40. Large text and placeholders need WCAG 3 and Lc 30.
 - `FAIL DISABLED_LOOKALIKE`: an enabled button/control has a disabled style (`:disabled` or `[aria-disabled=true]`) within 1–10 dE of its enabled state (no-mud Gate C). Separate enabled and disabled states by at least 10 dE in label or fill. Controls with no disabled style at all (< 1 dE) are not failed.
 - `FAIL CLIPPED`, `OVERFLOW`, `TEXT_OVERLAP`: text cut off, past its surface, or colliding.
 - `FAIL DRIFT`, `UNEVEN_GAPS`, `PADDING_DRIFT`: repeated components that disagree by 1px or more.
-- `warn DIMMED_TEXT`: text under the floor only because an ancestor has opacity below 1. Reported, never blocking, as no-mud rules.
+- `warn DIMMED_TEXT`: generic text under the floor with an ancestor’s opacity below 1. Review it against no-mud. The explicit dark-body floor also applies to copy dimmed by opacity.
 - `warn WEAK_CONTRAST`, `TRUNCATED`, `CSS_MISMATCH`, `OFF_TOKEN`: real, but a judgment call.
 - `baseline` line: when the clean render was recorded, how much text got dimmer, and how many FAILs were inherited.
 
@@ -121,7 +123,7 @@ xcrun simctl io booted screenshot shot.png
 
 ## Review the pixels
 
-Use the owner's signed-in ChatGPT subscription through Codex for every model judgment. For `review`, `ab`, and `check --review`, `eye.py` saves the measurements, review prompt and labeled PNGs on the machine that rendered them. The `review.packet` field in the JSON output and the terminal review line identify the packet.
+Use the owner's signed-in ChatGPT subscription through Codex for every model judgment. For `review`, `ab`, and `check --review`, `eye.py` saves the review prompt and labeled PNGs on the machine that rendered them, with measurements where available. The prompt includes the [shared no-mud design bar](../no-mud/references/design-bar.md). A web review also includes the pre-change crop from `--ref` or a saved baseline with focus bounds. Older saved baselines still support numeric comparisons. The `review.packet` field in the JSON output and the terminal review line identify the packet.
 
 - **Ordinary sessions and shell scripts** — Run the subscription reviewer on the packet as part of the requested review. This applies when invoking Eye from Claude Code or another agent too.
 

@@ -16,6 +16,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 EYE = HERE.parent / "eye.py"
 REVIEWER = HERE.parent / "eye_codex.py"
+DESIGN_BAR = HERE.parents[1] / "no-mud" / "references" / "design-bar.md"
 BRIEF = "Make the action easy to find"
 
 
@@ -84,6 +85,7 @@ class OfflineReviewTests(unittest.TestCase):
         packet = json.loads(path.read_text())
         self.assertEqual(packet["kind"], kind)
         self.assertIn(BRIEF, packet["prompt"])
+        self.assertIn(DESIGN_BAR.read_text(encoding="utf-8"), packet["prompt"])
         self.assertTrue(packet["schema"])
         views = {}
         for view in packet["views"]:
@@ -123,6 +125,15 @@ class OfflineReviewTests(unittest.TestCase):
                 self.assertEqual(len(views), 1)
                 clean, tagged = next(iter(views.values()))
                 self.assertNotEqual(clean, tagged)
+
+    def test_check_review_attaches_the_pre_change_crop(self):
+        report, views = self.packet(["check", HERE / "app" / "turn2.html", "--focus", ".filter-bar",
+                                     "--ref", HERE / "app" / "turn1.html", "--json", "--review"], "ui_check")
+        current, tagged, before = views["current"]
+        self.assertNotEqual(current, before)
+        self.assertNotEqual(current, tagged)
+        with Image.open(Path(report["proof"]["html"]).with_name("before.png")) as proof_before:
+            self.assertEqual(before, proof_before.convert("RGB").tobytes())
 
     def test_account_reviewer_uses_chatgpt_and_receives_pixels_and_schema(self):
         report, _ = self.packet(["check", HERE / "app" / "turn2.html", "--focus", ".filter-bar",

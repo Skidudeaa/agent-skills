@@ -18,7 +18,7 @@ agreeing in prose ("sure, I'll make it more cohesive") proves nothing.
 Small tweaks to a single component skip this skill. It covers web screens:
 anything with a URL.
 
-Halfhull settles the shape. [no-mud](../no-mud/SKILL.md) sets the visual bar that both mocks and build are held to, and [eye](../eye/SKILL.md) is the single measurement tool that checks surface separation, text contrast, warm wash, and disabled-control distinction. Use them alongside this skill, not instead of it. When using [visual-frontend](../visual-frontend/SKILL.md) (MiniMax M4) on a multi-component change, M4 may draft the 3 mock variants at `/mockups/<screen>/{a,b,c}` and then build the approved pick; Halfhull still gates production edits.
+Halfhull compares the build with the mock the user approved. [no-mud](../no-mud/SKILL.md) sets the visual bar for both. [Eye](../eye/SKILL.md) measures the build for visual regressions against the pre-change screen. When the user requests [visual-frontend](../visual-frontend/SKILL.md), M4 may draft the variants and the approved build. The user still picks the mock.
 
 ## The tool
 
@@ -53,6 +53,8 @@ tell the user its two Direction lines are a starting guess for them to correct.
 
 ## The gate
 
+0. **Capture the existing screen with Eye before creating or wiring mock routes.** Follow [no-mud’s proof steps](../no-mud/SKILL.md#rendered-proof) for the affected states and viewports. Reuse each check’s output directory and options after building. If the UI tree is already dirty, preserve the last known pre-change screen as an explicit `--ref`. A new screen starts with Eye’s absolute checks.
+
 1. **Hard stop.** Make no edits to production UI files until the user approves
    a mock. Once a board exists the edit guard enforces this: edits to UI files
    outside `mockups/` are refused until the user picks or drops.
@@ -60,9 +62,8 @@ tell the user its two Direction lines are a starting guess for them to correct.
 2. **Comps, only on request.** When the user asks for "comps" or a new visual
    direction, produce 3 image comps from their screenshot. They differ in
    layout geometry and density, never only in color, and they keep every
-   existing field and control. Image generation needs a Codex worker
-   (`$imagegen`); Claude Code cannot generate images, so delegate or skip to
-   step 3. Comps set direction. They are never the spec.
+   existing field and control. Use the image generation available in the session.
+   When it is unavailable, continue to step 3. Comps guide the rendered mock that the user will approve.
 
 3. **Mock, the default entry point.** Build 3 full-screen variants at
    `/mockups/<screen>/{a,b,c}`. Register that route only when the app runs in
@@ -123,11 +124,11 @@ tell the user its two Direction lines are a starting guess for them to correct.
    used. Then report what still differs, with
    the crops, and stop. The user makes the final call on feel.
 
-   The measure is blind to states you did not open, hover and focus, motion,
-   tone, and type size changes smaller than about a quarter. Run
-   `~/.agents/skills/eye/eye.py check` on the build to verify the no-mud bar
-   (surface separation, text contrast, warm wash, and disabled-control
-   distinction).
+   Report Halfhull drift against the approved mock and Eye results against
+   the pre-change screen. For a new screen, report the absolute Eye results.
+   Inspect the build with no-mud for hierarchy and states outside the captures.
+   Small changes in tone or type size and behavior such as hover, focus, and
+   motion need their own evidence.
 
 7. **Clean up.** After the user accepts the build:
 

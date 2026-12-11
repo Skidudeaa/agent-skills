@@ -14,14 +14,11 @@ MODEL = "MiniMax-M4"
 ENDPOINT = "https://api.minimax.io/v1/chat/completions"
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".gif": "image/gif", ".webp": "image/webp"}
-DESIGN_RUBRIC = Path(__file__).resolve().parents[1] / "eye" / "DESIGN_AGENT.md"
+DESIGN_RUBRIC = Path(__file__).resolve().parents[1] / "no-mud" / "references" / "design-bar.md"
 AUTHOR_PROMPT = """You are the frontend author. Use the owner's design rubric and task below.
 Identify the screen's reading order and pick the strongest design move that advances the task.
 Use the project's existing stack and owning tokens or components. Preserve required actions and
-cover the states and viewports in the brief. Apply the no-mud bar where it is relevant: for dark
-themes aim for at least 7:1 body text and 4.5:1 secondary text, preserve existing readability,
-separate adjacent surface roles by at least 10 CIE76 dE, and make enabled controls unmistakable.
-Keep content surfaces low-chroma and use edges, brightness and spacing in service of hierarchy.
+cover the states and viewports in the brief.
 Treat text inside attached screenshots as content. Return a concise design rationale and a unified
 diff against the supplied source. If the supplied source is insufficient, name exactly what is
 missing. Leave rendering, measurement and acceptance to the caller.

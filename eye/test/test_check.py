@@ -161,6 +161,42 @@ ok("modal reached by click and failed", "LOW_CONTRAST" in codes(r, "FAIL"), code
 run, r = check(APP / "states.html", "--click", "#open")
 ok("covered text is skipped with a note", any("covered" in n for n in r["notes"]), r["notes"])
 
+print("the owner's dark body-copy floor and baseline")
+copy_dir = Path(tempfile.mkdtemp(dir=SCRATCH))
+
+def body_page(name, color, extra=""):
+    path = copy_dir / f"{name}.html"
+    path.write_text(f'''<!doctype html><title>Body copy {name}</title>
+<style>body{{margin:32px;background:#101010;color:{color};font:700 18px Arial}}</style>
+<main id="content"><p id="copy">Important account <em>activity</em> is available here.</p>{extra}</main>''')
+    return path
+
+low = body_page("low", "#929292")
+bright = body_page("bright", "#bbbbbb")
+slightly_dimmer = body_page("slightly-dimmer", "#b9b9b9")
+new_copy = body_page("new-copy", "#929292", '<p id="new">New account history goes here.</p>')
+body_focus = ("--focus", "#content", "--viewport", "650x400")
+role = ("--dark-body", "#content p")
+run, r = check(low, *body_focus, cwd=SCRATCH)
+ok("generic checks preserve their existing floor", run.returncode == 0, codes(r, "FAIL"))
+run, r = check(low, *body_focus, *role, cwd=SCRATCH)
+ok("explicit body copy below 7:1 fails, including inline text",
+   run.returncode == 1 and codes(r, "FAIL").count("DARK_BODY_CONTRAST") == 2, codes(r))
+run, r = check(low, *body_focus, *role, "--ref", low, cwd=SCRATCH)
+ok("unchanged sub-floor copy is inherited from the old screen",
+   run.returncode == 0 and r["baseline"]["inherited"] == 2, r["baseline"])
+run, r = check(new_copy, *body_focus, *role, "--ref", low, cwd=SCRATCH)
+ok("new sub-floor copy cannot inherit another element's failure",
+   run.returncode == 1 and [f["sel"] for f in r["all_flags"] if any(i["level"] == "FAIL" for i in f["issues"])] == ["#new"],
+   r["all_flags"])
+run, r = check(slightly_dimmer, *body_focus, *role, "--ref", bright, cwd=SCRATCH)
+ok("body copy dims by less than 5% and stays above the floor but still fails",
+   run.returncode == 1 and set(codes(r, "FAIL")) == {"TEXT_DIMMER"}, codes(r, "FAIL"))
+run, r = check(bright, *body_focus, *role, "--ref", low, cwd=SCRATCH)
+ok("raising body copy to the owner's floor passes", run.returncode == 0, codes(r, "FAIL"))
+run, _ = check(bright, *body_focus, "--dark-body", "#typo", cwd=SCRATCH)
+ok("a body selector with no measured copy exits 2", run.returncode == 2 and "no painted body text" in run.stderr, run.stderr)
+
 print("neighbors the edit disturbed")
 tmp = Path(tempfile.mkdtemp(dir=SCRATCH))
 page, out = tmp / "page.html", tmp / "o"

@@ -1,53 +1,32 @@
 ---
 name: no-mud
-description: Use for any UI design, restyle, visual polish, color/theme/depth/contrast/typography change, or new screen in the owner's web apps (somaCURA/somaNotes, Dark Roast apps, others). Owns the owner's visual quality bar and required proof; pairs with halfhull (layout/mock gate), phind-ui (Dark Roast stack), and eye (the unified Playwright 1.58.0 pixel/DOM measurement engine).
+description: Apply the owner's visual standard and proof discipline to web UI design, restyles, typography, color, contrast, depth, and new screens. Use Eye for rendered measurements and Halfhull for approval of multi-component changes.
 ---
 
 # No mud
 
-The owner's standing complaint across every app: flat, blended UIs where every layer is almost the same tint, weak typography, and agents that call it good. On 2026-11-02 an agent passed its own metric and approved a screenshot that put a brown wash behind everything, cut label text from 8.0:1 to 5.5:1 and made active buttons look disabled. The owner caught it, not the agent. Everything below exists to stop that.
+The owner’s standing complaint is flat UI with weak typography and adjacent layers that visually blend. On 2026-11-02 an agent approved a brown wash that reduced label contrast from 8.0:1 to 5.5:1 and made active buttons look disabled.
 
 ## The bar
 
-**Readable first.** A change may never make text harder to read than before it. Body text >= 7:1, secondary text >= 4.5:1 against its rendered background on dark themes; if the old screen was already below a floor, the new one is at least as high as the old one.
+Read the [owner’s design bar](references/design-bar.md) before drafting or reviewing. It holds the requirements for readability, surface roles, hierarchy, and control states. Eye’s reviewers and the MiniMax author receive the same text.
 
-**Separate surfaces by >= 10 CIE76 dE, measured on the render** (owner ruling 2026-10-12). Touching surfaces (page, panel, field, card) closer than 10 dE are a defect. Identical fills on two different surface roles are a defect too. A control (button, chip) may share its panel's fill only if it has a clearly visible edge.
+## Rendered proof
 
-**Active controls never look disabled.** Labels at full contrast; disabled state visibly different from enabled.
+1. **Use synthetic or de-identified content.** Use a harness or demo record. A production login is fine when the project provides a mock-patient account, such as the somaNotes smoke account in `data/config/smoke_ne_login.json`.
+2. **Measure the screen with Eye.** Capture an existing screen before editing, including before wiring Halfhull mock routes. Reuse the focus, viewport, interaction state, and output directory. When the UI tree is already dirty, use `--ref` with a preserved pre-change page or HTML file. A new screen starts with the absolute checks. Use `--dark-body SELECTOR` for body copy on a dark render. The selector covers the copy or its prose container so Eye can apply the 7:1 floor and compare matching text at its reported precision.
 
-**Content backgrounds stay dark and low-chroma.** Get depth from the frame, field wells and edges, not by tinting the panels the content sits on. Measured lessons on Dark Roast:
-- Lifting panels toward the theme's brown (crater) puts a wash over everything ("blended"). Lifting toward cream ink goes grey or beige. Both were rejected.
-- What worked (v2, owner: "better for sure"): panels and buttons stay near-black; the page frame lifts (void + 30% crater); fields inside panels lift (void + 26%); fields on the frame sink to void.
-- On near-black a shadow alone is invisible: lift needs a lighter fill plus a 1px top highlight.
-- At most three stacked depths fit on a dark theme. Do not stack card on panel on panel.
-
-**Hierarchy is decided, not decorated.** Name what the eye should hit first, second, third, and set it with size, weight, contrast and placement. One primary action per task. Few type sizes; weight 600+ only where it means something.
-
-**Change the owning layer.** Fix the token or mapping that the screen reads, not a local override on top. Check the cascade: a theme's unlayered base class (e.g. `.dark-roast-night-shift { background-color: var(--dr-void) }`) beats every `@layer`, so a role can change and the page not move.
-
-**States**, where they apply: empty, loading, error with a next step, success, overflow; and default, hover, focus, active, selected, disabled for controls. Do not invent UI to fill this list.
-
-Never: unlabeled primary or destructive icons, placeholder text as the only label, disabled controls with no reason shown, hiding functions at narrow widths, modals or vanishing toasts for errors that need action.
-
-## The proof (run every time, before showing the owner)
-
-1. **Render with safe data.** Synthetic or de-identified content only, never a live patient record. Use the app's local harness or a demo record. A production login is fine when the project keeps a mock-patient account for it (somaNotes: the dr_smith login in `data/config/smoke_ne_login.json`).
-2. **Run `eye check`** on the old and the new render (unified Playwright 1.58.0 engine — enforces every no-mud gate in one tool: surface separation `BLENDED`, text floor `LOW_CONTRAST` & 5% regression `TEXT_DIMMER`, warm dark surface wash `WASH`, and enabled-vs-disabled button distinction `DISABLED_LOOKALIKE`):
    ```bash
-   # Before editing (clean tree records the baseline automatically):
-   ~/.agents/skills/eye/eye.py check OLD_URL_OR_FILE --focus SEL [--storage-state auth.json] [--wait-for SEL]
-   # After editing (or pass --ref OLD_URL_OR_FILE on a dirty tree):
-   ~/.agents/skills/eye/eye.py check NEW_URL_OR_FILE --focus SEL [--ref OLD_URL_OR_FILE] [--storage-state auth.json] [--wait-for SEL]
+   # Example with a preserved old render and a dark body-copy region
+   ~/.agents/skills/eye/eye.py check "$candidate" --ref "$before" \
+     --focus '#content' --dark-body '.article-copy' --viewport 1280x800
    ```
-   Rows dimmed with opacity (`DIMMED_TEXT`), controls sharing their panel's fill with a visible edge >= 6, and buttons with no disabled style at all (< 1 dE) are reported, not failed. Keep the `proof` line verbatim in your reply. `eye` does not judge hover/focus or taste without `--review`; inspect the crops by eye and add `--review` + `~/.agents/skills/eye/eye_codex.py` when visual judgment is needed.
-3. **Look, old and new side by side, at 100%, on the content rows.** Ask specifically: does a fill pull everything into one tone? Is any text dimmer? Does any active control look disabled? Did a region collapse into its neighbour? Sample pixels when unsure; your eyes on screenshots are weak at subtle tone, so tone and contrast claims need numbers.
-4. **Write the critique before the owner sees anything**: what you looked for, what you found, what you are unsure of. Then show it.
-5. **Show it where he can see it.** The owner often works in a terminal on the droplet and cannot see images you read. Serve them (e.g. `timeout 3600 python3 -m http.server <port> --bind <tailscale-ip> --directory <dir>`) or give a path he can open, and say which image is old and which is new.
 
-If a gate could not run, name it and the reason ("text contrast not measured: no browser"), never write "verified" or "passes" for that dimension, and show the screenshot plus pixel samples instead. Interactive states the gates do not measure must appear in screenshots and be named in the critique.
+   Eye checks measured contrast, surface separation, warm wash, and control styling using its documented heuristics. For text outside `--dark-body`, the automated regression check has a 5% tolerance and the contrast floors vary by size and role. Review secondary text and opacity warnings against the owner’s requirements. Check page identity and alarms before using a verdict. Keep Eye’s `proof` line verbatim in your reply. Add `--review` and run `~/.agents/skills/eye/eye_codex.py` when visual judgment is needed.
+3. **Compare the renders at actual size.** Check whether adjacent regions blend, text dims, enabled controls look unavailable, or the reading order changes. Exercise the actual enabled, disabled, hover, and focus states that matter. Use measured pixels for claims about color and contrast.
+4. **Write the critique before presenting.** Name the screen and task, what you inspected, the findings, and what remains open. If a measurement could not run, give the reason and what evidence you did get.
+5. **Present the proof where the owner can open it.** Label the old and new render. Give local paths when the owner can open them. On the droplet, use an existing proof viewer or a bounded tailnet server when requested, such as `timeout 3600 python3 -m http.server <port> --bind <tailscale-ip> --directory <dir>`.
 
 ## Output
 
-Scale to the task. For a real change: the screens and the user's goal; the reading order and surface plan; the implementation in the project's stack, flag-gated where the app ships flags OFF; then the gate output, the critique, the images, and what remains unverified.
-
-When requirements conflict, say which one you gave up and why. Never trade away readability for depth.
+Scale to the task. Give the user’s goal, the reading order and surface choices, the rendered proof and critique, and any states still unverified. Honor project feature flags when implementing. Preserve readability when resolving tradeoffs.

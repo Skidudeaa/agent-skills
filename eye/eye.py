@@ -626,6 +626,9 @@ def annotate(report, shot, path):
 
 
 # ---------------------------------------------------------------- review and A/B
+DESIGN_BAR = pathlib.Path(__file__).resolve().parents[1] / "no-mud" / "references" / "design-bar.md"
+
+
 REVIEW_PROMPT = """You are a senior product designer reviewing a rendered UI.
 
 MEASURED is ground truth computed from the actual pixels. Use its numbers, and never estimate a pixel value or hex yourself.
@@ -636,6 +639,9 @@ Measurement owns distances, colors, and clipped ink. You own what numbers cannot
 Do not report a problem you cannot point to. An empty findings list is a valid answer.
 
 BRIEF: {brief}
+
+OWNER'S DESIGN BAR (apply the rules relevant to the brief and capture):
+{bar}
 
 MEASURED:
 {measured}
@@ -673,6 +679,7 @@ def run_review(args):
     ref_note = ("Each crop places the reference beside the current render: judge divergence from the reference."
                 if ref else "No reference was supplied: judge against the brief.")
     prompt = REVIEW_PROMPT.format(ref_note=ref_note, brief=args.brief or "(none)",
+                                  bar=DESIGN_BAR.read_text(encoding="utf-8"),
                                   measured=json.dumps(report, separators=(",", ":")))
     report["review"] = review_packet(out, "ui_review", prompt, FINDINGS_SCHEMA, [("current", images)])
     report["annotated"] = str(out / "annotated.png")
@@ -684,6 +691,7 @@ def run_ab(args):
     a, b = load(args.a), load(args.b)
     prompt = ("Two versions of one UI. Judge only the visual design.\n"
               f"BRIEF: {args.brief or 'overall visual quality'}\n"
+              f"OWNER'S DESIGN BAR (apply the parts relevant to the brief):\n{DESIGN_BAR.read_text(encoding='utf-8')}\n"
               "Pick the better image: 1 or 2. Base the choice on what you can see, never on the order shown.")
     views = [("AB", [("Image 1", a), ("Image 2", b)]),
              ("BA", [("Image 1", b), ("Image 2", a)])]
@@ -695,11 +703,12 @@ def run_ab(args):
 SAME_FILL, SEP_MIN, EDGE_MIN = 1.0, 10.0, 6.0
 DIMMER = 0.95  # no-mud gate B: a text group more than 5% dimmer than the clean render fails.
 WASH_CHROMA, WASH_RISE, DARK_L = 6.5, 3.0, 30.0  # CIELAB: a warm dark surface, and how much warmer than its baseline is a wash.
-FAIL_CODES = {"BLENDED", "LOW_CONTRAST", "INVISIBLE_TEXT", "CLIPPED", "OVERFLOW", "TEXT_OVERLAP",
+DARK_BODY_MIN = 7.0
+FAIL_CODES = {"BLENDED", "LOW_CONTRAST", "DARK_BODY_CONTRAST", "INVISIBLE_TEXT", "CLIPPED", "OVERFLOW", "TEXT_OVERLAP",
               "DRIFT", "UNEVEN_GAPS", "PADDING_DRIFT", "PAGE_OVERFLOW", "TEXT_DIMMER", "WASH",
               "DISABLED_LOOKALIKE"}
 
-SURVEY_JS = r"""({focus, cap}) => {
+SURVEY_JS = r"""({focus, darkBody, cap}) => {
   const root = focus ? document.querySelector(focus) : document.body;
   if (!root) return {error: 'no element matches ' + focus};
   const alpha = c => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return 1;
@@ -809,6 +818,7 @@ SURVEY_JS = r"""({focus, cap}) => {
       placeholder: el.matches('input,textarea') && !el.value && !!el.placeholder, size: parseFloat(cs.fontSize), weight: parseInt(cs.fontWeight) || 400,
       color: el.matches('input,textarea') && !el.value && el.placeholder ? getComputedStyle(el, '::placeholder').color : cs.color,
       opacity: opacityOf(el), covered, flow: cs.position === 'static' || cs.position === 'relative' || cs.position === 'sticky', clip: null, truncated: false, overflow: null,
+      dark_body: !!(darkBody && text.length && el.closest(darkBody) && !el.closest('button,input,select,textarea,[role=button]')),
       disabled_probe: probeDisabled(el)};
     if (raw.length) { const c = clipper(el), s = surfaceOf(el), box = raw.reduce((a, t) => [Math.min(a[0], t[0]), Math.min(a[1], t[1]), Math.max(a[2], t[0] + t[2]), Math.max(a[3], t[1] + t[3])], [1e9, 1e9, -1e9, -1e9]);
       if (c) { const b = c.getBoundingClientRect(), right = b.right - (parseFloat(getComputedStyle(c).borderRightWidth) || 0), bottom = b.bottom - (parseFloat(getComputedStyle(c).borderBottomWidth) || 0);
@@ -1025,13 +1035,19 @@ def audit_node(arr, node, kids, s, tokens):
         seen = read_text(arr, node, s)
         if seen:
             fg, bg = seen["fg"], seen["bg"]
-            lc, ratio = abs(apca(fg, bg)), round(contrast_ratio(fg, bg), 1)
+            lc, measured_ratio = abs(apca(fg, bg)), contrast_ratio(fg, bg)
+            dark_body = node.get("dark_body") and not node["disabled"] and not node.get("context")
+            ratio = round(measured_ratio, 2 if dark_body else 1)
             facts["text"] = {"fg": to_hex(fg), "bg": to_hex(bg), "lc": lc, "wcag": ratio}
+            if dark_body:
+                facts["text"]["dark_body"] = True
             big = node["size"] >= 24 or (node["size"] >= 18.66 and node["weight"] >= 700)
             soft = big or node["placeholder"]
             need_wcag, fail_lc, warn_lc = (3.0, 30, 45) if soft else (4.5, 40, 60)
             if ratio < 1.15:
                 flag("INVISIBLE_TEXT", f"text renders {to_hex(fg)} on {to_hex(bg)}.")
+            elif dark_body and measured_ratio < DARK_BODY_MIN:
+                flag("DARK_BODY_CONTRAST", f"{to_hex(fg)} on {to_hex(bg)}: WCAG {measured_ratio:.3f}. Dark body text needs {DARK_BODY_MIN:g}:1.")
             elif not node["disabled"] and node["opacity"] < 0.99 and (ratio < need_wcag or lc < fail_lc):
                 flag("DIMMED_TEXT", f"opacity {node['opacity']:.2f} leaves {to_hex(fg)} on {to_hex(bg)} at WCAG {ratio}.")
             elif not node["disabled"] and (ratio < need_wcag or lc < fail_lc):
@@ -1180,13 +1196,12 @@ def baseline_snapshot(nodes, surface):
     """What the clean render shows: its focus surface, text contrast per element, element counts per selector, and its FAILs."""
     return {"surface": to_hex(surface), "text": {n["key"]: n["facts"]["text"]["wcag"] for n in nodes if n["measured"] and "text" in n["facts"]},
             "counts": dict(collections.Counter(n["sel"] for n in nodes)),
-            "fails": dict(collections.Counter(f"{n['sel']}|{i['code']}" for n in nodes for i in n["issues"] if i["level"] == "FAIL"))}
+            "fails": dict(collections.Counter(f"{n['sel']}|{i['code']}" for n in nodes for i in n["issues"] if i["level"] == "FAIL")),
+            "dark_body_fails": [n["key"] for n in nodes if any(i["code"] == "DARK_BODY_CONTRAST" for i in n["issues"])]}
 
 
 def compare_baseline(nodes, base):
-    """Edits against the clean render. Text more than 5% dimmer fails even above the floor (no-mud gate B).
-    A FAIL the clean render already had, up to its count per selector and code, is inherited and does not block.
-    Returns (dimmer, inherited) counts."""
+    """Compare measured contrast and carry forward existing failures. Dark body copy uses the full reported precision."""
     counts = collections.Counter(n["sel"] for n in nodes)
     before = collections.defaultdict(list)
     for key, wcag in base["text"].items():
@@ -1199,19 +1214,33 @@ def compare_baseline(nodes, base):
         # element the selector had: a median would flag every quieter sibling (an unpressed button beside pressed
         # ones) the moment one element is added, and a wash that dims them all still drops below the old minimum.
         was = base["text"].get(n["key"]) if counts[n["sel"]] == base["counts"].get(n["sel"]) else min(before[n["sel"]])
-        now = n["facts"]["text"]["wcag"]
-        if was and was > 1.5 and now < was * DIMMER:
+        text = n["facts"]["text"]
+        now = text["wcag"]
+        dark_body = text.get("dark_body")
+        if was and (dark_body or was > 1.5) and now < was * (1 if dark_body else DIMMER):
+            change = 100 * (now / was - 1)
+            percent = f"{change:.1f}" if dark_body else f"{change:.0f}"
             n["issues"].append({"code": "TEXT_DIMMER", "level": "FAIL",
-                                "text": f"WCAG {now}, was {was} before this change ({round(100 * (now / was - 1))}%)."})
+                                "text": f"WCAG {now}, was {was} before this change ({percent}%)."})
             dimmer += 1
     left, inherited = collections.Counter(base["fails"]), 0
+    dark_body_fails = set(base.get("dark_body_fails", ()))
     for n in nodes:
         for issue in n["issues"]:
-            mark = f"{n['sel']}|{issue['code']}"
-            if issue["level"] == "FAIL" and issue["code"] != "TEXT_DIMMER" and left[mark] > 0:
+            code = issue["code"]
+            if issue["level"] != "FAIL" or code == "TEXT_DIMMER":
+                continue
+            if code == "DARK_BODY_CONTRAST":
+                # A new occurrence of a repeated selector must not borrow a prior body's failure.
+                if n["key"] not in dark_body_fails or counts[n["sel"]] != base["counts"].get(n["sel"]):
+                    continue
+            else:
+                mark = f"{n['sel']}|{code}"
+                if not left[mark]:
+                    continue
                 left[mark] -= 1
-                issue["level"] = "inherited"
-                inherited += 1
+            issue["level"] = "inherited"
+            inherited += 1
     return dimmer, inherited
 
 
@@ -1320,7 +1349,7 @@ def print_table(report):
 
 CHECK_PROMPT = """You are the senior product designer on this screen.
 
-The first image is a clean crop of the area under work. The second is the same crop with numbered tags.
+The first image is the current area under work. The second shows its numbered tags. When attached, the third shows the same area in the pre-change screen.
 MEASURED is ground truth from the rendered pixels and DOM. Use its numbers. Never estimate a color or distance.
 Cite the tag for every finding as region, such as "#3", or "frame" if it spans the crop.
 Report what a designer would change: hierarchy, density, rhythm, grouping, emphasis, and fit with the brief.
@@ -1334,7 +1363,6 @@ OWNER'S DESIGN BAR (judge against it; it overrides generic taste):
 MEASURED:
 {measured}
 """
-DESIGN_BAR = pathlib.Path(__file__).with_name("DESIGN_AGENT.md")
 
 
 class Unreadable(Exception):
@@ -1369,7 +1397,7 @@ def open_page(context, url, args, height, shot_path, PlaywrightError):
         if args.hover:
             page.hover(args.hover, timeout=10000)
         page.evaluate("document.fonts.ready")
-        survey = page.evaluate(SURVEY_JS, {"focus": args.focus, "cap": 400})
+        survey = page.evaluate(SURVEY_JS, {"focus": args.focus, "darkBody": args.dark_body, "cap": 400})
         page.screenshot(path=str(shot_path), caret="hide")
         # What the page really was: a redirect to a login screen or a selector that matched the wrong
         # element is the classic "checked the wrong thing for hours". The proof leads with these facts.
@@ -1430,7 +1458,10 @@ def run_check(args):
     url, ref_url = as_url(args.url), as_url(args.ref) if args.ref else None
     width, height = (int(v) for v in args.viewport.lower().split("x"))
     scale = args.scale
-    key = hashlib.sha1("|".join(map(str, (url, ref_url, args.focus, args.viewport, scale, args.click, args.hover, args.dark))).encode()).hexdigest()[:10]
+    key_options = (url, ref_url, args.focus, args.viewport, scale, args.click, args.hover, args.dark)
+    if args.dark_body:
+        key_options += (args.dark_body,)
+    key = hashlib.sha1("|".join(map(str, key_options)).encode()).hexdigest()[:10]
     shot_path, ref_path = out / "shot.png", out / "ref.png"
     proxy = os.environ.get("EYE_PROXY")
     # Setup failures must exit 2 (unverified), not escape as a traceback whose exit 1 reads as a FAIL.
@@ -1465,13 +1496,22 @@ def run_check(args):
     offscreen = sum(1 for n in nodes if not on_screen(n, scale, arr.shape))
     covered = sum(1 for n in nodes if n["covered"])
     surface = surface_of(arr, focus_rect(survey, scale, arr.shape, 0))
+    pad = 80 if args.focus else 0
+    crop_box = focus_rect(survey, scale, arr.shape, pad)
     notes = []
+    if args.dark_body:
+        count = sum(bool(n["facts"].get("text", {}).get("dark_body")) for n in nodes)
+        if not count:
+            print(f"eye check: --dark-body {args.dark_body} found no painted body text in the checked area", file=sys.stderr)
+            return 2
+        notes.append(f"Measured {count} dark-body text elements for {args.dark_body} at the {DARK_BODY_MIN:g}:1 floor.")
     if survey["scrollW"] > survey["innerW"] + 1:
         next(n for n in nodes if not n.get("context"))["issues"].append(
             {"code": "PAGE_OVERFLOW", "level": "FAIL", "text": f"page is {survey['scrollW']}px wide in a {survey['innerW']}px viewport."})
     key_elements(nodes)
     dirty = changed_ui_files(root, [p.strip() for p in os.environ.get("EYE_UI", UI_DEFAULT).split(",") if p.strip()])
     base_file = out / "runs" / f"{key}.base.json"
+    base_image_path = out / "runs" / f"{key}.base.png"
     ref_surface = None
     if ref_survey:
         # An explicit --ref is the baseline whatever the tree looks like: the page before the change, rendered the same way.
@@ -1485,8 +1525,8 @@ def run_check(args):
     elif dirty == []:
         # A clean tree renders the committed state, so only it may become the baseline: an agent cannot
         # re-baseline mid-edit to turn its own faults into inherited ones.
-        base_file.write_text(json.dumps({"time": time.time(), **baseline_snapshot(nodes, surface)}))
-        shot.save(out / "runs" / f"{key}.base.png")
+        base_file.write_text(json.dumps({"time": time.time(), "crop": crop_box, **baseline_snapshot(nodes, surface)}))
+        shot.save(base_image_path)
         baseline = {"state": "recorded", "note": "clean tree: this render is what later edits are compared against"}
     elif base_file.exists():
         base = json.loads(base_file.read_text())
@@ -1518,9 +1558,6 @@ def run_check(args):
         notes.append(f"{offscreen} elements were off-screen and not checked.")
     if covered:
         notes.append(f"{covered} elements were covered by something on top and not checked.")
-    fx, fy, fw, fh = survey["focusBox"]
-    pad = 80 if args.focus else 0
-    crop_box = px_rect((fx - pad, fy - pad, fw + pad * 2, fh + pad * 2), scale, arr.shape) or (0, 0, shot.width, shot.height)
     clean = shot.crop(crop_box)
     clean.save(out / "clean-crop.png")
     tagged_rows = [r for r in rows if not r["context"]]
@@ -1546,21 +1583,20 @@ def run_check(args):
               "surface": {"now": to_hex(surface), "ref": to_hex(ref_surface) if ref_surface else None, "chroma": round(chroma(surface), 1)},
               "clean_crop": str(out / "clean-crop.png"), "tagged_crop": str(out / "tagged-crop.png"), "outside": outside,
               "all_flags": [{"sel": n["sel"], "count": n.get("count", 1), "issues": n["issues"]} for n in failing + warning]}
-    if args.review:
-        measured = json.dumps({k: report[k] for k in ("rows", "outside", "notes", "surface")}, separators=(",", ":"))
-        bar = DESIGN_BAR.read_text() if DESIGN_BAR.exists() else "(none on file)"
-        prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", bar=bar, measured=measured)
-        images = [("Clean crop", clean), ("Tagged crop", tagged)]
-        report["review"] = review_packet(out, "ui_check", prompt, FINDINGS_SCHEMA, [("current", images)])
     before = None
     if ref_survey:
         before_img = Image.open(ref_path).convert("RGB")
-        rx, ry, rw, rh = ref_survey["focusBox"]
-        before = before_img.crop(px_rect((rx - pad, ry - pad, rw + pad * 2, rh + pad * 2), scale, ref_arr.shape) or (0, 0, before_img.width, before_img.height))
-    elif baseline["state"] == "compared" and (out / "runs" / f"{key}.base.png").exists():
-        before_img = Image.open(out / "runs" / f"{key}.base.png").convert("RGB")
-        if before_img.size == shot.size:
-            before = before_img.crop(crop_box)
+        before = before_img.crop(focus_rect(ref_survey, scale, ref_arr.shape, pad))
+    elif baseline["state"] == "compared" and base.get("crop") and base_image_path.exists():
+        before = Image.open(base_image_path).convert("RGB").crop(tuple(base["crop"]))
+    if args.review:
+        measured = json.dumps({k: report[k] for k in ("rows", "outside", "notes", "surface", "baseline")}, separators=(",", ":"))
+        bar = DESIGN_BAR.read_text(encoding="utf-8")
+        prompt = CHECK_PROMPT.format(brief=args.brief or "(none)", bar=bar, measured=measured)
+        images = [("Current clean crop", clean), ("Current tagged crop", tagged)]
+        if before is not None:
+            images.append(("Pre-change clean crop", before))
+        report["review"] = review_packet(out, "ui_check", prompt, FINDINGS_SCHEMA, [("current", images)])
     steps = ([f"waited for {args.wait_for}"] if args.wait_for else []) + [f"clicked {c}" for c in args.click or []] \
         + ([f"hovered {args.hover}"] if args.hover else []) + (["dark mode"] if args.dark else []) \
         + (["logged in via --storage-state"] if args.storage_state else [])
@@ -2077,6 +2113,7 @@ def main():
     p.add_argument("--viewport", default="1280x800")
     p.add_argument("--scale", type=int, default=2)
     p.add_argument("--dark", action="store_true", help="emulate prefers-color-scheme: dark")
+    p.add_argument("--dark-body", metavar="SELECTOR", help=f"CSS selector for body text on a dark render, measured against {DARK_BODY_MIN:g}:1")
     p.add_argument("--click", action="append", help="selector to click first, repeatable, for menus and modals")
     p.add_argument("--hover", help="selector to hover before capture")
     p.add_argument("--wait-for", dest="wait_for", help="selector that means the page is ready")

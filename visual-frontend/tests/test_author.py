@@ -126,6 +126,21 @@ class AuthorTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "HTTP 429 \\(rate limited\\)"):
                 author.request_candidate("p", [], "k")
 
+    def test_main_sends_no_muds_shared_design_bar(self):
+        brief = self.root / "brief.md"
+        brief.write_text("Make the queue status readable", encoding="utf-8")
+        design_bar = Path(author.__file__).resolve().parents[1] / "no-mud" / "references" / "design-bar.md"
+        with (
+            patch.object(sys, "argv", ["author.py", str(brief)]),
+            patch.object(sys, "stdout", io.StringIO()),
+            patch.object(author, "read_key", return_value="fixture-key"),
+            patch.object(author, "request_candidate", return_value={"output": "candidate"}) as request,
+        ):
+            self.assertEqual(author.main(), 0)
+        prompt = request.call_args.args[0]
+        self.assertIn(design_bar.read_text(encoding="utf-8"), prompt)
+        self.assertIn(brief.read_text(encoding="utf-8"), prompt)
+
     def test_main_redacts_key_and_rejects_empty_brief(self):
         brief = self.root / "brief.md"
         brief.write_text("   \n", encoding="utf-8")
