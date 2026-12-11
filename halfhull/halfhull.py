@@ -73,7 +73,7 @@ def repo_root(start=None):
 
 
 def scratch(root):
-    return root / os.environ.get("HALFHULL_DIR", ".halfhull")
+    return root / (os.environ.get("HALFHULL_DIR") or ".halfhull")
 
 
 def ensure_scratch(root):
@@ -114,7 +114,8 @@ def save_state(root, state):
 
 def load_spec(root, screen):
     try:
-        return json.loads((spec_dir(root, screen) / "spec.json").read_text(encoding="utf-8"))
+        data = json.loads((spec_dir(root, screen) / "spec.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -138,11 +139,17 @@ def now():
 
 # ---------------------------------------------------------------- capture
 
+PLAYWRIGHT_VERSION = "1.58.0"
+
+
 def need_environment():
     """Capture commands need the pinned packages. Started with a bare python3, hand over to uv, which has them."""
+    import importlib.metadata
     try:
         import numpy, PIL, playwright  # noqa: F401
-    except ImportError:
+        if importlib.metadata.version("playwright") != PLAYWRIGHT_VERSION:
+            raise ImportError("playwright version mismatch")
+    except (ImportError, importlib.metadata.PackageNotFoundError):
         uv = shutil.which("uv")
         if not uv or os.environ.get("HALFHULL_UNDER_UV"):
             die("this command needs uv (https://docs.astral.sh/uv/) to build its environment")
@@ -151,21 +158,32 @@ def need_environment():
 
 
 def parse_viewports(text):
-    out = []
+    out, seen = [], set()
     for item in text.split():
         match = re.fullmatch(r"([A-Za-z0-9_-]+):(\d+)x(\d+)", item)
         if not match:
             die('viewports look like "desktop:1440x900 tablet:1366x1024", got "%s"' % item)
-        out.append([match.group(1), int(match.group(2)), int(match.group(3))])
+        name, width, height = match.group(1), int(match.group(2)), int(match.group(3))
+        if width <= 0 or height <= 0:
+            die('viewport dimensions must be positive, got "%s"' % item)
+        if name in seen:
+            die('duplicate viewport name "%s"' % name)
+        seen.add(name)
+        out.append([name, width, height])
     if not out:
         die("no viewports given")
     return out
 
 
 def capture_settings(args):
+    settle_raw = args.settle_ms if args.settle_ms is not None else (os.environ.get("HALFHULL_SETTLE_MS") or 5000)
+    try:
+        settle_ms = int(settle_raw)
+    except ValueError:
+        die('settle_ms must be an integer, got "%s"' % settle_raw)
     return {
-        "viewports": parse_viewports(args.viewports or os.environ.get("HALFHULL_VIEWPORTS", "desktop:1440x900 tablet:1366x1024")),
-        "settle_ms": int(args.settle_ms if args.settle_ms is not None else os.environ.get("HALFHULL_SETTLE_MS", 5000)),
+        "viewports": parse_viewports(args.viewports or os.environ.get("HALFHULL_VIEWPORTS") or "desktop:1440x900 tablet:1366x1024"),
+        "settle_ms": settle_ms,
         "wait_for": args.wait_for,
         "state": args.state or os.environ.get("HALFHULL_STATE") or None,
     }
@@ -221,20 +239,31 @@ def capture(jobs, cap):
                 except Error:
                     pass
                 # An app shell scrolls inside a pane, and a full-page capture stops at the window. Grow the
-                # window until the pane shows everything, or say plainly what the capture is missing.
-                pane = page.evaluate(SCROLLING_PANE)
+                # window until the pane shows everything, or restore it and say plainly what is missing.
+                pane, expanded = page.evaluate(SCROLLING_PANE), False
                 if pane:
-                    page.set_viewport_size({"width": width, "height": height + pane["hidden"]})
+                    extra = min(int(pane["hidden"]), 12000)
+                    page.set_viewport_size({"width": width, "height": height + extra})
                     page.wait_for_timeout(150)
                     left = page.evaluate(SCROLLING_PANE)
-                    print("expanded   scrolling pane %s by %dpx so the capture holds all of it" % (pane["what"], pane["hidden"]))
-                    if left:
-                        print("WARNING    %dpx inside %s still does not fit and is NOT in the capture." % (left["hidden"], left["what"]))
+                    grew = int(pane["hidden"]) - (int(left["hidden"]) if left else 0)
+                    if grew <= 8:
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.wait_for_timeout(50)
+                        print("WARNING    %dpx inside %s does not expand with the window and is NOT in the capture."
+                              % (pane["hidden"], pane["what"]))
+                    else:
+                        expanded = True
+                        print("expanded   scrolling pane %s by %dpx so the capture holds %s"
+                              % (pane["what"], grew, "more of it" if left else "all of it"))
+                        if left:
+                            print("WARNING    %dpx inside %s still does not fit and is NOT in the capture."
+                                  % (left["hidden"], left["what"]))
                 target = Path(outputs[name])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(target), full_page=True, animations="disabled", caret="hide")
                 print('looked at  %s  "%s"  %s %dx%d' % (page.url, page.title(), name, width, height))
-                if pane:
+                if expanded:
                     page.set_viewport_size({"width": width, "height": height})
                 if page.url.split("#")[0].rstrip("/") != url.split("#")[0].rstrip("/"):
                     print("WARNING    redirected from %s. If that is a login page, pass --state." % url)
@@ -256,6 +285,7 @@ def _lum(img):
 
 def _profile(lum, bins=48):
     import numpy as np
+    bins = max(1, min(bins, lum.shape[1]))
     cuts = np.linspace(0, lum.shape[1], bins + 1).astype(int)
     return np.add.reduceat(lum, cuts[:-1], axis=1) / np.diff(cuts)
 
@@ -296,7 +326,7 @@ def _track(pa, pb, strip=32, reach=800, tol=5.0):
                     candidate = int(near[np.abs(near - shift).argmin()])
                     # A real shift carries on down the page. A lookalike somewhere else does not.
                     ahead = [y for y in range(y1, min(ha, y1 + 3 * strip), strip) if busy(y)]
-                    if all(miss(y, candidate) <= tol and miss(y, candidate) <= miss(y, shift) for y in ahead):
+                    if ahead and all(miss(y, candidate) <= tol and miss(y, candidate) <= miss(y, shift) for y in ahead):
                         shift = candidate
         offsets[y0:y1] = shift
     return offsets
@@ -311,28 +341,46 @@ def _cells(img):
     return padded.reshape((rows, CELL, cols, CELL) + img.shape[2:]).mean(axis=(1, 3))
 
 
-def _edges(lum):
+def _edges(img):
     import numpy as np
-    grad = np.zeros_like(lum)
-    grad[:, 1:] = np.abs(np.diff(lum, axis=1))
-    grad[1:, :] = np.maximum(grad[1:, :], np.abs(np.diff(lum, axis=0)))
-    return (grad > 6).astype(np.float32)  # low enough to see a white card on an off-white page
+    grad = np.zeros(img.shape[:2], dtype=np.float32)
+    if img.ndim == 3:
+        grad[:, 1:] = np.abs(np.diff(img, axis=1)).max(axis=2)
+        grad[1:, :] = np.maximum(grad[1:, :], np.abs(np.diff(img, axis=0)).max(axis=2))
+    else:
+        grad[:, 1:] = np.abs(np.diff(img, axis=1))
+        grad[1:, :] = np.maximum(grad[1:, :], np.abs(np.diff(img, axis=0)))
+    return (grad > 6).astype(np.float32)  # low enough to see a white card on an off-white page or subtle colour divider
 
 
 def _surface(img):
-    """Per cell: the fill (median colour, whatever text sits on it), how many pixels are ink (far from that
-    fill), the ink's mean colour, and the ink as a pixel mask."""
+    """Per cell: the fill (median colour), whether the cell has ink contrast (>=6 dark and >=6 bright pixels
+    over 40 lum apart), its dark and bright tone colours (immune to bold glyphs skewing the cell median),
+    and the foreground ink mask for line-height checks."""
     import numpy as np
     h, w = img.shape[:2]
     rows, cols = -(-h // CELL), -(-w // CELL)
     padded = np.pad(img, [(0, rows * CELL - h), (0, cols * CELL - w), (0, 0)], mode="edge")
     pixels = padded.reshape(rows, CELL, cols, CELL, 3).transpose(0, 2, 1, 3, 4).reshape(rows, cols, -1, 3)
     fill = np.median(pixels, axis=2)
-    ink = np.abs(_lum(pixels) - _lum(fill)[..., None]) > 40
-    count = ink.sum(axis=2)
-    colour = (pixels * ink[..., None]).sum(axis=2) / np.maximum(count, 1)[..., None]
-    mask = ink.reshape(rows, cols, CELL, CELL).transpose(0, 2, 1, 3).reshape(rows * CELL, cols * CELL)
-    return fill, count, colour, mask
+    lum = _lum(pixels)
+    # 6th darkest and 6th brightest pixels: requires >=6 pixels on each side and avoids 50/50 median flips.
+    lmin = np.partition(lum, 5, axis=2)[..., 5]
+    lmax = np.partition(lum, CELL * CELL - 6, axis=2)[..., CELL * CELL - 6]
+    has_ink = (lmax - lmin) > 40
+    lo_mask = (lum <= (lmin[..., None] + 12)) & has_ink[..., None]
+    hi_mask = (lum >= (lmax[..., None] - 12)) & has_ink[..., None]
+    lo = (pixels * lo_mask[..., None]).sum(axis=2) / np.maximum(lo_mask.sum(axis=2), 1)[..., None]
+    hi = (pixels * hi_mask[..., None]).sum(axis=2) / np.maximum(hi_mask.sum(axis=2), 1)[..., None]
+    # 3x3 neighbourhood median gives the surrounding surface so bold glyphs don't invert the foreground mask.
+    fpad = np.pad(fill, [(1, 1), (1, 1), (0, 0)], mode="edge")
+    nbrs = np.stack([fpad[dy:dy + rows, dx:dx + cols] for dy in range(3) for dx in range(3)], axis=2)
+    bg_lum = _lum(np.median(nbrs, axis=2))
+    bright_fg = np.abs(lmax - bg_lum) >= np.abs(lmin - bg_lum)
+    mid = (lmin + lmax) * 0.5
+    fg = np.where(bright_fg[..., None], lum > mid[..., None], lum < mid[..., None]) & has_ink[..., None]
+    mask = fg.reshape(rows, cols, CELL, CELL).transpose(0, 2, 1, 3).reshape(rows * CELL, cols * CELL)
+    return fill, has_ink, lo, hi, mask
 
 
 def _runs(flags):
@@ -360,9 +408,9 @@ def _resized(mask_mock, mask_build, shape):
     return flags
 
 
-def _occupied(lum):
+def _occupied(img):
     """Cells that hold content: text, a border, an icon."""
-    return _cells(_edges(lum)) > 0.02
+    return _cells(_edges(img)) > 0.02
 
 
 def _near(grid, reach):
@@ -379,10 +427,13 @@ def _near(grid, reach):
 def shape_distance(one, two):
     """How differently two captures lay content out, 0 (same cells) to 1. Blind to colour and wording."""
     import numpy as np
-    a, b = _occupied(_lum(one)), _occupied(_lum(two))
+    a, b = _occupied(one), _occupied(two)
     rows, cols = max(len(a), len(b)), min(a.shape[1], b.shape[1])
     a, b = [np.pad(g[:, :cols], [(0, rows - len(g)), (0, 0)]) for g in (a, b)]
-    return 1.0 - float((a & b).sum()) / max(1, int((a | b).sum()))
+    union = int((a | b).sum())
+    if union == 0:
+        return 0.0
+    return 1.0 - float((a & b).sum()) / union
 
 
 def _regions(flags):
@@ -431,16 +482,16 @@ def drift(mock, build):
     # Past the end of the build, compare against its last row: page background, usually.
     aligned = build[np.clip(np.arange(mock.shape[0]) + offsets, 0, build.shape[0] - 1)]
 
-    there, here = _occupied(_lum(mock)), _occupied(_lum(aligned))
-    fill_m, count_m, ink_m, mask_m = _surface(mock)
-    fill_b, count_b, ink_b, mask_b = _surface(aligned)
+    there, here = _occupied(mock), _occupied(aligned)
+    fill_m, has_m, lo_m, hi_m, mask_m = _surface(mock)
+    fill_b, has_b, lo_b, hi_b, mask_b = _surface(aligned)
     apart = lambda one, two: np.sqrt(((one - two) ** 2).sum(axis=2))
     # Wrong surface: the fill differs. Cells with text in both are skipped, since glyphs skew the median.
     flags = (apart(fill_m, fill_b) > FILL_T) & ~(there & here)
     # Out of place: content in one capture with nothing near it in the other. Different wording stays near.
     flags |= (there & ~_near(here, REACH)) | (here & ~_near(there, REACH))
-    # Wrong ink: text or an icon in both, in a different colour.
-    flags |= (count_m >= 6) & (count_b >= 6) & (apart(ink_m, ink_b) > INK_T)
+    # Wrong ink: text or an icon in both, in a different colour (checked on both tones so bold text stays quiet).
+    flags |= has_m & has_b & ((apart(lo_m, lo_b) > INK_T) | (apart(hi_m, hi_b) > INK_T))
     # Wrong size: a line of type or a control clearly taller or shorter.
     flags |= _resized(mask_m, mask_b, flags.shape)
 
@@ -482,6 +533,26 @@ def _pair(left, right, labels):
     return sheet
 
 
+def _crop_slice(image, x0, y0, x1, y1, empty_note):
+    """Crop [x0:x1, y0:y1], padding with a labelled strip when the region runs past the end of the image."""
+    from PIL import Image, ImageDraw
+    x0 = max(0, min(x0, image.width))
+    x1 = max(x0 + 1, min(x1, image.width)) if image.width else 1
+    w, h = max(1, x1 - x0), max(1, y1 - y0)
+    if 0 <= y0 and y1 <= image.height and x1 <= image.width:
+        return image.crop((x0, y0, x1, y1))
+    canvas = Image.new("RGB", (w, h), (24, 27, 33))
+    cy0, cy1 = max(0, y0), min(image.height, y1)
+    if cy1 > cy0 and x1 <= image.width:
+        canvas.paste(image.crop((x0, cy0, x1, cy1)), (0, cy0 - y0))
+    draw = ImageDraw.Draw(canvas)
+    note_y = max(8, (cy1 - y0) + 8) if cy1 > cy0 else 12
+    if cy1 > cy0 and cy1 - y0 < h:
+        draw.line([(0, cy1 - y0), (w, cy1 - y0)], fill=(255, 59, 48), width=2)
+    draw.text((10, min(note_y, max(0, h - 22))), empty_note, fill=(195, 201, 211), font=_font(16))
+    return canvas
+
+
 def write_proof(mock_path, build_path, result, out, name, limit=8):
     """An overview with numbered boxes, and a full-size crop pair for each of the largest regions."""
     from PIL import Image, ImageDraw
@@ -491,13 +562,17 @@ def write_proof(mock_path, build_path, result, out, name, limit=8):
     for number, region in enumerate(shown, 1):
         region["tag"] = number
 
-    scale = 640 / mock.width
-    small = [im.resize((640, max(1, round(im.height * scale)))) for im in (mock, build)]
+    scale = 640 / max(1, mock.width)
+    originals = (mock, build)
+    small = [im.resize((640, max(1, round(im.height * scale)))) for im in originals]
     for index, image in enumerate(small):
         draw = ImageDraw.Draw(image)
+        orig_h = originals[index].height
         for region in shown:
             top = region["y"] + (region["shift"] if index else 0)
-            box = [round(v * scale) for v in (region["x"], top, region["x"] + region["w"], top + region["h"])]
+            if top >= orig_h or top + region["h"] <= 0:
+                continue
+            box = [round(v * scale) for v in (region["x"], max(0, top), region["x"] + region["w"], min(orig_h, top + region["h"]))]
             draw.rectangle(box, outline=(255, 59, 48), width=3)
             tag_top = box[1] - 24 if box[1] >= 24 else box[3]  # beside the box, never over what it marks
             draw.rectangle([box[0], tag_top, box[0] + 26, tag_top + 24], fill=(255, 59, 48))
@@ -507,12 +582,12 @@ def write_proof(mock_path, build_path, result, out, name, limit=8):
 
     halo = 32
     for region in shown:
-        x0, x1 = max(0, region["x"] - halo), min(mock.width, region["x"] + region["w"] + halo)
+        x0, x1 = max(0, region["x"] - halo), min(max(mock.width, build.width), region["x"] + region["w"] + halo)
         y0 = max(0, region["y"] - halo)
         y1 = min(y0 + 900, region["y"] + region["h"] + halo)
-        left = mock.crop((x0, y0, x1, min(y1, mock.height)))
-        top = min(max(0, y0 + region["shift"]), max(0, build.height - 1))
-        right = build.crop((x0, top, min(x1, build.width), min(top + (y1 - y0), build.height)))
+        left = _crop_slice(mock, x0, y0, x1, y1, "past end of mock (height %dpx)" % mock.height)
+        top = max(0, y0 + region["shift"])
+        right = _crop_slice(build, x0, top, x1, top + (y1 - y0), "past end of build (height %dpx)" % build.height)
         region["crop"] = out / ("%s-%d.png" % (name, region["tag"]))
         _pair(left, right, ("#%d APPROVED MOCK" % region["tag"], "#%d BUILD" % region["tag"])).save(region["crop"])
     return overview, shown
@@ -613,6 +688,11 @@ def cmd_board(args):
     # Three variants must be three shapes. A recolour or new copy on the same layout is one shape twice.
     notes, first = [], cap["viewports"][0][0]
     images = {letter: _load(variants[letter]["shots"][first]) for letter in VARIANTS}
+    for letter in VARIANTS:
+        if not _occupied(images[letter]).any():
+            msg = "Variant %s looks blank (no visible content); check the URL or pass --wait-for." % letter
+            print("WARNING    %s" % msg)
+            notes.append(msg)
     for one, two in (("a", "b"), ("a", "c"), ("b", "c")):
         distance = shape_distance(images[one], images[two])
         same = distance < SAME_SHAPE
@@ -644,11 +724,16 @@ def cmd_approve(args):
     if not entry or "variants" not in entry:
         die("no board for %s in this checkout. Run board first; the user approves what the board showed." % args.screen)
     picked = entry["variants"][args.variant]
-    target = spec_dir(root, args.screen)
-    target.mkdir(parents=True, exist_ok=True)
     for name, source in picked["shots"].items():
         if not (root / source).is_file():
             die("capture missing: %s. Run board again." % source)
+    target = spec_dir(root, args.screen)
+    target.mkdir(parents=True, exist_ok=True)
+    wanted_pngs = {"approved-%s.png" % name for name in picked["shots"]}
+    for old in target.glob("approved-*.png"):
+        if old.name not in wanted_pngs:
+            old.unlink()
+    for name, source in picked["shots"].items():
         shutil.copyfile(root / source, target / ("approved-%s.png" % name))
     capture_used = dict(entry["capture"])
     capture_used["state"] = bool(capture_used.get("state"))  # the path holds cookies and is local; record only that one was used
@@ -688,10 +773,16 @@ def cmd_verify(args):
     if entry.get("status") == "pending":
         die("%s has a newer board waiting for the user's pick. Approve or drop it first." % args.screen)
 
+    if not isinstance(spec.get("capture"), dict) or not spec["capture"].get("viewports"):
+        die("spec at %s/spec.json is missing capture viewports." % rel(root, spec_dir(root, args.screen)))
     cap = dict(spec["capture"])
     cap["state"] = args.state or os.environ.get("HALFHULL_STATE") or None
     if spec["capture"].get("state") and not cap["state"]:
         die("the mock was captured signed in. Pass --state or set HALFHULL_STATE so the build is too.")
+    for name, _, _ in cap["viewports"]:
+        approved = spec_dir(root, args.screen) / ("approved-%s.png" % name)
+        if not approved.is_file():
+            die("approved capture missing: %s" % rel(root, approved))
     fresh = ensure_scratch(root) / args.screen / "capture"
     shutil.rmtree(fresh, ignore_errors=True)
     shots = {name: fresh / ("build-%s.png" % name) for name, _, _ in cap["viewports"]}
@@ -708,10 +799,14 @@ def cmd_verify(args):
     worst = 0
     for name, width, _ in cap["viewports"]:
         approved = spec_dir(root, args.screen) / ("approved-%s.png" % name)
-        result = drift(_load(approved), _load(builds[name]))
+        try:
+            mock_img, build_img = _load(approved), _load(builds[name])
+        except (OSError, ValueError) as exc:
+            die("could not read capture for %s: %s" % (name, exc))
+        result = drift(mock_img, build_img)
         overview, shown = write_proof(approved, builds[name], result, out, name)
         worst = max(worst, len(result["regions"]))
-        print("\n%s  mock %dx%d  build %dx%d" % (name, width, result["mock_h"], width, result["build_h"]))
+        print("\n%s  mock %dx%d  build %dx%d" % (name, mock_img.shape[1], result["mock_h"], build_img.shape[1], result["build_h"]))
         if result["tail"] > 0:
             print("  tail     the build runs %dpx past the end of the mock; that stretch is compared too" % result["tail"])
         for region in shown:
@@ -776,8 +871,10 @@ def cmd_status(args):
         elif entry:
             print("%-20s BUILDING variant %s   fix passes used %d of %d"
                   % (name, entry.get("variant"), entry.get("fixes", 0), MAX_FIX_PASSES))
-        else:
+        elif spec:
             print("%-20s ACCEPTED variant %s   approved %s" % (name, spec.get("variant"), spec.get("approved")))
+        else:
+            print("%-20s BROKEN SPEC   could not read %s/spec.json" % (name, rel(root, spec_dir(root, name))))
 
 
 def cmd_init(args):
@@ -812,7 +909,7 @@ def cmd_init(args):
 
     wanted = {"type": "command", "command": HOOK, "timeout": 5}
     for where, matcher in ((root / ".claude" / "settings.json", "Edit|Write|MultiEdit|NotebookEdit|Bash"),
-                           (root / ".codex" / "hooks.json", "apply_patch|Edit|Write|Bash")):
+                           (root / ".codex" / "hooks.json", "apply_patch|Edit|MultiEdit|Write|NotebookEdit|Bash|exec_command")):
         try:
             settings = json.loads(where.read_text(encoding="utf-8")) if where.exists() else {}
             groups = settings.setdefault("hooks", {}).setdefault("PreToolUse", [])
@@ -836,17 +933,52 @@ def cmd_init(args):
 # ---------------------------------------------------------------- edit guard (agent hook)
 
 READ_ONLY = {"cat", "head", "tail", "less", "more", "bat", "grep", "egrep", "rg", "ag", "ls", "tree", "wc", "diff", "cmp",
-             "file", "stat", "du", "open", "echo", "printf", "cd", "pwd", "test", "[", "which", "type", "curl", "wget",
+             "file", "stat", "du", "open", "echo", "printf", "cd", "pwd", "test", "[", "which", "type",
              "jq", "sort", "uniq", "cut", "tr", "nl", "realpath", "basename", "dirname", "md5", "shasum", "true"}
 GIT_READ_ONLY = {"diff", "log", "show", "status", "blame", "grep", "ls-files", "rev-parse", "branch", "fetch", "add",
                  "commit", "push", "remote", "describe", "tag"}
+GIT_ARG_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 UI_PATH = re.compile(r"[\w./~@+-]+\.(?:%s)\b" % "|".join(sorted(e[1:] for e in UI_EXT)))
+PATCH_PATH = re.compile(r"\*\*\* (?:(?:Add|Update|Delete) File|Move to): ([^\n\\\"]+)")
 
 
-def _segment_writes(words):
-    """Files one simple command may write. A redirect target always counts. Beyond that the rule is deliberately
-    blunt: a command that is not plainly read-only and names a file is treated as writing it. cp, mv,
-    git checkout, sed -i and a python one-liner all change files, and listing every such tool is a losing game."""
+def _git_subcommand(args):
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in GIT_ARG_FLAGS:
+            index += 2
+        elif arg.startswith("-"):
+            index += 1
+        else:
+            return arg
+    return ""
+
+
+def _curl_read_only(args):
+    return not any(
+        a in ("-o", "-O", "--output", "--remote-name", "--remote-name-all", "-D", "--dump-header", "-c", "--cookie-jar")
+        or a.startswith(("--output=", "--dump-header=", "--cookie-jar="))
+        or re.fullmatch(r"-[A-Za-z]*[oODc].*", a)
+        for a in args)
+
+
+def _wget_read_only(args):
+    if "--spider" in args or "--output-document=-" in args:
+        return True
+    for i, a in enumerate(args):
+        if re.fullmatch(r"-[A-Za-z]*O-", a):
+            return True
+        if a in ("-O", "--output-document") and i + 1 < len(args) and args[i + 1] == "-":
+            return True
+    return False
+
+
+def _segment_writes(words, cur=None):
+    """Files one simple command may write, and any new working directory from cd. A redirect target always counts.
+    Beyond that the rule is deliberately blunt: a command that is not plainly read-only and names a file is
+    treated as writing it. cp, mv, git checkout, sed -i and a python one-liner all change files, and listing every
+    such tool is a losing game."""
     targets, rest, skip = [], [], False
     for index, word in enumerate(words):
         if skip:
@@ -859,37 +991,54 @@ def _segment_writes(words):
     while rest and (re.fullmatch(r"\w+=.*", rest[0]) or rest[0] in ("sudo", "time", "env", "command", "nohup", "exec")):
         rest.pop(0)
     if not rest:
-        return targets
+        return targets, cur
     name, args = os.path.basename(rest[0]), rest[1:]
+    if name == "cd":
+        plain_cd = [a for a in args if not a.startswith("-")]
+        if not plain_cd:
+            cur = Path.home()
+        elif plain_cd[0] != "-":
+            dest = Path(os.path.expanduser(plain_cd[0]))
+            cur = dest if dest.is_absolute() else ((cur or Path.cwd()) / dest)
+        return targets, cur
     if name == "git":
-        read_only = next((a for a in args if not a.startswith("-")), "") in GIT_READ_ONLY
+        read_only = _git_subcommand(args) in GIT_READ_ONLY
     elif name == "sed":
         read_only = not any(a.startswith("--in-place") or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args)
     elif name == "find":
         read_only = not any(a in ("-delete", "-exec", "-execdir", "-ok") for a in args)
+    elif name == "curl":
+        read_only = _curl_read_only(args)
+    elif name == "wget":
+        read_only = _wget_read_only(args)
     else:
         read_only = name in READ_ONLY
     plain = [a for a in args if not a.startswith("-") and "://" not in a]
     if name in ("cp", "rsync", "install", "ln") and len(plain) >= 2:
         # Only the destination is written. Copying a production file into mockups/ is how a mock starts.
         sources, dest = plain[:-1], plain[-1]
-        targets += [dest] if Path(dest).suffix else [os.path.join(dest, os.path.basename(src)) for src in sources]
+        dest_path = Path(os.path.expanduser(dest))
+        dest_is_dir = (dest.endswith(("/", os.sep)) or not dest_path.suffix
+                       or (cur is not None and (dest_path if dest_path.is_absolute() else cur / dest_path).is_dir()))
+        targets += [os.path.join(dest, os.path.basename(src)) for src in sources] if dest_is_dir else [dest]
     elif not read_only:
         for arg in args:
             if "://" not in arg:
                 targets += [arg] + UI_PATH.findall(arg)
-    return targets
+    return targets, cur
 
 
-def shell_writes(command):
+def shell_writes(command, cwd=None):
     """Files a shell command may write. Heredoc bodies are skipped: the HTML inside one is content, not a command."""
     paths, until = [], None
+    base = Path(cwd) if cwd else None
+    cur = base
     for line in command.splitlines():
         if until is not None:
             if line.strip() == until:
                 until = None
             continue
-        heredoc = re.search(r"<<-?\s*[\"']?(\w+)[\"']?", line)
+        heredoc = re.search(r"(?<!<)<<(?!<)-?\s*(?:\\|[\"'])?([A-Za-z0-9_.-]+)[\"']?", line)
         if heredoc:
             until, line = heredoc.group(1), line.replace(heredoc.group(0), " ")
         try:
@@ -901,32 +1050,53 @@ def shell_writes(command):
         segment = []
         for word in words + [";"]:
             if word and set(word) <= set(";|&") and word not in ("&>", "&>>"):
-                paths += _segment_writes(segment)
+                seg_targets, next_cur = _segment_writes(segment, cur)
+                for target in seg_targets:
+                    if cur is not None and not os.path.isabs(os.path.expanduser(target)):
+                        paths.append(str(cur / target))
+                    else:
+                        paths.append(target)
+                cur = base if ")" in segment else next_cur
                 segment = []
             else:
                 segment.append(word)
     return paths
 
 
-def edited_paths(event):
+def edited_paths(event, cwd=None):
     tool_input = event.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    tool_name = event.get("tool_name") or ""
+    command = None
+    if isinstance(tool_input, dict):
+        command = tool_input.get("command")
+        if command is None:
+            command = tool_input.get("cmd")
     if isinstance(command, list):
         command = " ".join(str(part) for part in command)
-    if isinstance(command, str) and "*** Begin Patch" not in command:
-        return shell_writes(command)
     paths = []
+    is_patch = tool_name == "apply_patch" or (isinstance(command, str) and command.lstrip().startswith("*** Begin Patch"))
+    if isinstance(command, str) and not is_patch:
+        paths += shell_writes(command, cwd=cwd)
     if isinstance(tool_input, dict):
         paths += [tool_input[k] for k in ("file_path", "path", "notebook_path") if isinstance(tool_input.get(k), str)]
-    paths += re.findall(r"\*\*\* (?:Add|Update|Delete) File: ([^\n\\\"]+)", json.dumps(tool_input))
+    paths += [p.strip() for p in PATCH_PATH.findall(json.dumps(tool_input))]
     return paths
 
 
 def is_ui(relative):
     globs = [g.strip() for g in os.environ.get("HALFHULL_UI", "").split(",") if g.strip()]
+    ext_is_ui = Path(relative).suffix.lower() in UI_EXT
     if globs:
-        return any(fnmatch.fnmatch(relative, g) for g in globs)
-    return Path(relative).suffix.lower() in UI_EXT
+        for g in globs:
+            if not fnmatch.fnmatch(relative, g):
+                continue
+            suffix = Path(g).suffix
+            if suffix and not any(ch in suffix for ch in "*?["):
+                return True  # glob named an explicit extension (e.g. src/theme/*.ts)
+            if ext_is_ui:
+                return True  # folder glob (e.g. frontend/*) narrows UI extensions to that folder
+        return False
+    return ext_is_ui
 
 
 def guard(event):
@@ -935,9 +1105,12 @@ def guard(event):
     root = repo_root(here)
     scratch_at = rel(root, scratch(root))
     targets = []
-    for raw in edited_paths(event):
-        path = Path(os.path.expanduser(raw))
-        relative = rel(root, path if path.is_absolute() else here / path)
+    for raw in edited_paths(event, cwd=here):
+        try:
+            path = Path(os.path.expanduser(raw))
+            relative = rel(root, path if path.is_absolute() else here / path)
+        except (OSError, ValueError):
+            continue
         if os.path.isabs(relative) or relative == scratch_at or relative.startswith(scratch_at + os.sep):
             continue  # outside this repository, or the skill's own scratch folder
         if any("mockup" in part.lower() for part in Path(relative).parts[:-1]):

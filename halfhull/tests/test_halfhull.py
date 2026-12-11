@@ -7,7 +7,9 @@
 
     uv run tests/test_halfhull.py
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -121,10 +123,12 @@ def test_fix_passes_count_changed_builds_after_drift_only():
         assert (run, entry.get("fixes", 0)) == (want_run, want_fixes), (digest, run, entry)
 
 
-def run_guard(root, tool_input, session="s1", tool="Edit"):
+def run_guard(root, tool_input, session="s1", tool="Edit", env_extra=None):
     event = {"hook_event_name": "PreToolUse", "session_id": session, "cwd": str(root), "tool_name": tool, "tool_input": tool_input}
-    done = subprocess.run([sys.executable, str(SCRIPT), "guard"], input=json.dumps(event), capture_output=True, text=True,
-                          env={k: v for k, v in os.environ.items() if not k.startswith("HALFHULL_")})
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HALFHULL_")}
+    if env_extra:
+        env.update(env_extra)
+    done = subprocess.run([sys.executable, str(SCRIPT), "guard"], input=json.dumps(event), capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout.strip() else None
 
@@ -163,6 +167,33 @@ def test_guard():
         assert run_guard(root, {"file_path": str(root / "src" / "mockup-banner.tsx")})["permissionDecision"] == "deny", \
             "a mock lives in a mockups folder; a file that merely has the word in its name is production"
 
+        # Codex exec_command, apply_patch Move to:, curl/wget output flags, dotted dir cp, and Begin Patch guard
+        assert run_guard(root, {"cmd": "sed -i '' 's/a/b/' src/App.tsx"}, tool="exec_command")["permissionDecision"] == "deny"
+        move_patch = {"command": "*** Begin Patch\n*** Update File: src/mockups/inbox/a.tsx\n*** Move to: src/App.tsx\n@@\n-a\n+b\n*** End Patch"}
+        assert run_guard(root, move_patch, tool="apply_patch")["permissionDecision"] == "deny"
+        for writes in ('echo "*** Begin Patch" > /dev/null && cp src/mockups/inbox/a.tsx src/App.tsx',
+                       "curl -s -o src/styles.css http://example.com/a.css",
+                       "wget -q -O src/styles.css http://example.com/a.css",
+                       "git -C apps/web checkout -- src/App.tsx",
+                       "cp src/mockups/inbox/a.tsx src/v2.0/"):
+            assert run_guard(root, {"command": writes}, tool="Bash")["permissionDecision"] == "deny", writes
+        for harmless in ("curl -s http://localhost:5173/index.html",
+                         "wget -q -O - http://localhost:5173/index.html",
+                         "wget --spider http://localhost:5173/index.html",
+                         "git -C apps/web diff src/App.tsx",
+                         "cat > src/mockups/inbox/a.html <<\\EOF\n<td>index.html</td> > styles.css\nEOF",
+                         "cd src/mockups/inbox && cat > a.tsx <<'EOF'\nexport default 1\nEOF"):
+            assert run_guard(root, {"command": harmless}, tool="Bash") is None, harmless
+
+        # HALFHULL_UI folder globs narrow UI extensions; explicit-extension globs opt extensions in; empty HALFHULL_DIR falls back
+        assert run_guard(root, {"command": "cd apps/web && sed -i '' 's/a/b/' src/App.tsx"}, tool="Bash",
+                         env_extra={"HALFHULL_UI": "apps/web/*"})["permissionDecision"] == "deny"
+        assert run_guard(root, {"file_path": str(root / "apps" / "web" / "api.py")},
+                         env_extra={"HALFHULL_UI": "apps/web/*"}) is None
+        assert run_guard(root, {"file_path": str(root / "src" / "theme" / "tokens.ts")},
+                         env_extra={"HALFHULL_UI": "src/theme/*.ts"})["permissionDecision"] == "deny"
+        assert run_guard(root, prod, env_extra={"HALFHULL_DIR": ""})["permissionDecision"] == "deny"
+
         hh.save_state(root, {"screens": {"inbox": {"status": "approved", "variant": "b", "runs": 0}}})
         assert run_guard(root, prod, session="s3") is None, "silent while building the approved variant"
 
@@ -177,10 +208,113 @@ def test_setup_from_a_subfolder_still_protects_the_saved_login():
         (root / "apps" / "web").mkdir(parents=True)
         subprocess.run([sys.executable, str(SCRIPT), "init"], cwd=root / "apps" / "web", check=True, capture_output=True)
         assert (root / "DESIGN.md").exists() and not (root / "apps" / "web" / "DESIGN.md").exists(), "setup lands at the git root"
+        codex_hooks = json.loads((root / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+        assert "exec_command" in codex_hooks["hooks"]["PreToolUse"][0]["matcher"], codex_hooks
         (root / ".halfhull" / "auth.json").write_text("{}")
         (root / ".gitignore").unlink()  # even with the repo's own ignore rule gone
         seen = subprocess.run(["git", "status", "--short", "--untracked-files=all"], cwd=root, capture_output=True, text=True).stdout
         assert "auth.json" not in seen, seen
+
+
+def test_write_proof_handles_regions_past_mock_and_build_ends():
+    with tempfile.TemporaryDirectory() as folder:
+        td = pathlib.Path(folder)
+        short = Image.new("RGB", (1440, 900), DARK["bg"])
+        tall = Image.new("RGB", (1440, 1400), DARK["bg"])
+        draw = ImageDraw.Draw(tall)
+        draw.rectangle([100, 1050, 1340, 1250], fill=DARK["panel"])
+        draw.text((130, 1080), "Section well past the 900px mark", fill=DARK["ink"], font=ImageFont.load_default(18))
+        sp, tp = td / "short.png", td / "tall.png"
+        short.save(sp)
+        tall.save(tp)
+        # Tall build past short mock (region starts > halo past mock.height)
+        res_tall = hh.drift(hh._load(sp), hh._load(tp))
+        ov1, shown1 = hh.write_proof(sp, tp, res_tall, td, "tall")
+        assert ov1.is_file() and shown1 and all(Image.open(r["crop"]).height > 0 for r in shown1), shown1
+        # Short build missing content from tall mock
+        res_short = hh.drift(hh._load(tp), hh._load(sp))
+        ov2, shown2 = hh.write_proof(tp, sp, res_short, td, "short")
+        assert ov2.is_file() and shown2 and all(Image.open(r["crop"]).height > 0 for r in shown2), shown2
+
+
+def test_bold_copy_change_is_quiet_and_recoloured_bold_is_found():
+    def bold_cards(figures, ink=DARK["ink"]):
+        im = Image.new("RGB", (1440, 300), DARK["bg"])
+        draw, font = ImageDraw.Draw(im), ImageFont.load_default(30)
+        for i, text in enumerate(figures):
+            x = 128 + i * 304
+            draw.rounded_rectangle([x, 64, x + 272, 180], 8, fill=DARK["panel"])
+            draw.text((x + 20, 104), text, fill=ink, font=font, stroke_width=2, stroke_fill=ink)
+        return np.asarray(im).astype(np.float32)
+
+    quiet = hh.drift(bold_cards(["$48,210", "1,284", "2.1%", "37"]), bold_cards(["$91,405", "3,012", "4.8%", "62"]))
+    assert quiet["regions"] == [], quiet
+    recoloured = hh.drift(bold_cards(["$48,210", "1,284", "2.1%", "37"]),
+                          bold_cards(["$48,210", "1,284", "2.1%", "37"], ink=(255, 107, 107)))
+    assert len(recoloured["regions"]) == 4, recoloured
+
+
+def test_wrong_surface_does_not_hallucinate_shift():
+    warm = dict(DARK, panel=(74, 55, 40))
+    result = hh.drift(page(), page(theme=warm))
+    assert result["shifts"] == [] and not any(r["why"].startswith("spacing") for r in result["regions"]), result
+
+
+def test_blank_pages_and_isoluminant_recolour_are_same_shape():
+    blank = np.full((900, 1440, 3), 255.0, dtype=np.float32)
+    assert hh.shape_distance(blank, blank.copy()) == 0.0
+
+    def bordered(panel):
+        im = Image.new("RGB", (1440, 900), (15, 17, 21))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle([128, 128, 1312, 700], fill=panel)
+        for row in range(1, 8):
+            y = 128 + row * 64
+            draw.line([(148, y), (1292, y)], fill=(53, 59, 69), width=1)
+        return np.asarray(im).astype(np.float32)
+
+    # (45, 55, 72) is ~3.6 lum from (53, 59, 69) but 8 R-channel apart: same layout, just recoloured.
+    assert hh.shape_distance(bordered((38, 43, 51)), bordered((45, 55, 72))) < hh.SAME_SHAPE
+
+
+def test_cli_validation_status_and_verify_missing_approved_exits_2():
+    for bad in ("desktop:0x900", "desktop:1440x900 desktop:1280x800"):
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                hh.parse_viewports(bad)
+            raise AssertionError("expected SystemExit for " + bad)
+        except SystemExit as exc:
+            assert exc.code == 2 and err.getvalue().strip(), (bad, exc.code, err.getvalue())
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder).resolve()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        sd = root / "docs" / "halfhull" / "broken"
+        sd.mkdir(parents=True)
+        (sd / "spec.json").write_text("{bad json", encoding="utf-8")
+        st = subprocess.run([sys.executable, str(SCRIPT), "status"], cwd=root, capture_output=True, text=True)
+        assert st.returncode == 0 and "BROKEN SPEC" in st.stdout, (st.returncode, st.stdout, st.stderr)
+
+        (sd / "spec.json").write_text(json.dumps({
+            "screen": "broken", "variant": "a", "url": "http://127.0.0.1:1/a",
+            "capture": {"viewports": [["desktop", 800, 600]], "settle_ms": 1000, "wait_for": None, "state": False},
+        }), encoding="utf-8")
+        orig_need, orig_cwd = hh.need_environment, os.getcwd()
+        err = io.StringIO()
+        try:
+            hh.need_environment = lambda: None
+            os.chdir(root)
+            args = type("A", (), {"screen": "broken", "url": "http://127.0.0.1:1/", "state": None})()
+            try:
+                with contextlib.redirect_stderr(err):
+                    hh.cmd_verify(args)
+                raise AssertionError("expected exit 2 on missing approved PNG")
+            except SystemExit as exc:
+                assert exc.code == 2 and "approved capture missing" in err.getvalue(), (exc.code, err.getvalue())
+        finally:
+            hh.need_environment = orig_need
+            os.chdir(orig_cwd)
 
 
 if __name__ == "__main__":
