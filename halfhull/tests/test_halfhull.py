@@ -254,6 +254,24 @@ def test_bold_copy_change_is_quiet_and_recoloured_bold_is_found():
     assert len(recoloured["regions"]) == 4, recoloured
 
 
+def test_resized_ignores_single_glyph_boundary_sliver_and_intra_glyph_gap():
+    # Reproduces a final digit ('0' vs '5') spilling 6px across x0=160 (10*CELL), where '5' has a 3px opening.
+    shape = (10, 20)
+    mock = np.zeros((160, 320), dtype=bool)
+    build = np.zeros((160, 320), dtype=bool)
+    mock[70:88, 160:166] = True
+    build[70:73, 160:166] = True
+    build[76:89, 160:166] = True
+    assert not hh._resized(mock, build, shape).any()
+    assert not hh._resized(build, mock, shape).any()
+    # A full word (>=16px wide) that truly shrinks (24px -> 14px) is still flagged.
+    mock2 = np.zeros((160, 320), dtype=bool)
+    build2 = np.zeros((160, 320), dtype=bool)
+    mock2[64:88, 164:220] = True
+    build2[68:82, 164:220] = True
+    assert hh._resized(mock2, build2, shape).any()
+
+
 def test_wrong_surface_does_not_hallucinate_shift():
     warm = dict(DARK, panel=(74, 55, 40))
     result = hh.drift(page(), page(theme=warm))

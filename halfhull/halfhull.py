@@ -390,6 +390,17 @@ def _runs(flags):
     return list(zip(np.flatnonzero(edges == 1).tolist(), np.flatnonzero(edges == -1).tolist()))
 
 
+def _line_runs(flags, gap=3):
+    """Vertical ink spans, bridging <=gap px splits inside a glyph (e.g. the opening of a '5' or dot of an 'i')."""
+    merged = []
+    for top, bottom in _runs(flags):
+        if merged and top - merged[-1][1] <= gap:
+            merged[-1] = (merged[-1][0], bottom)
+        else:
+            merged.append((top, bottom))
+    return merged
+
+
 def _resized(mask_mock, mask_build, shape):
     """Cells where a line of ink is clearly taller or shorter in the build: type or a control changed size.
     Different wording moves a line's height by a descender at most, so only a change of a quarter or more counts."""
@@ -397,13 +408,21 @@ def _resized(mask_mock, mask_build, shape):
     flags = np.zeros(shape, dtype=bool)
     block = 10 * CELL  # wide enough to hold a whole word or figure: single glyphs differ in height, lines do not
     for x0 in range(0, mask_mock.shape[1], block):
-        theirs = _runs(mask_build[:, x0:x0 + block].any(axis=1))
-        for top, bottom in _runs(mask_mock[:, x0:x0 + block].any(axis=1)):
+        col_m, col_b = mask_mock[:, x0:x0 + block], mask_build[:, x0:x0 + block]
+        theirs = _line_runs(col_b.any(axis=1))
+        for top, bottom in _line_runs(col_m.any(axis=1)):
             tall = bottom - top
             if not 12 <= tall <= 160:
                 continue
-            overlap, other = max(((min(bottom, b) - max(top, t), b - t) for t, b in theirs), default=(0, 0))
-            if overlap > 0 and abs(tall - other) >= 5 and abs(tall - other) / max(tall, other) >= 0.26:
+            hits = [(t, b) for t, b in theirs if min(bottom, b) > max(top, t)]
+            if not hits:
+                continue
+            t0, b0 = min(t for t, _ in hits), max(b for _, b in hits)
+            # Ignore a narrow single-glyph sliver spilling across a block boundary.
+            if int(col_m[top:bottom].any(axis=0).sum()) < CELL or int(col_b[t0:b0].any(axis=0).sum()) < CELL:
+                continue
+            other = b0 - t0
+            if abs(tall - other) >= 5 and abs(tall - other) / max(tall, other) >= 0.26:
                 flags[top // CELL:(bottom - 1) // CELL + 1, x0 // CELL:(x0 + block) // CELL] = True
     return flags
 
