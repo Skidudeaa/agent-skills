@@ -13,6 +13,8 @@ import author
 
 
 class _FakeResponse:
+    headers = {"Content-Type": "application/json"}
+
     def __init__(self, payload):
         self._raw = json.dumps(payload).encode("utf-8")
 
@@ -24,6 +26,13 @@ class _FakeResponse:
 
     def __exit__(self, *exc):
         return False
+
+
+def _stream(*chunks):
+    events = [f"data: {json.dumps(chunk)}\n\n" for chunk in chunks]
+    response = io.BytesIO(("".join(events) + "data: [DONE]\n\n").encode())
+    response.headers = {"Content-Type": "text/event-stream; charset=utf-8"}
+    return response
 
 
 class AuthorTest(unittest.TestCase):
@@ -91,6 +100,8 @@ class AuthorTest(unittest.TestCase):
             res = author.request_candidate("prompt text", [png], "secret-key")
         self.assertEqual(captured["url"], author.ENDPOINT)
         self.assertEqual(captured["auth"], "Bearer secret-key")
+        self.assertEqual(captured["body"]["max_completion_tokens"], 131_072)
+        self.assertEqual(captured["body"]["reasoning_effort"], "high")
         self.assertEqual(len(captured["body"]["messages"][0]["content"]), 2)
         self.assertEqual(res["output"], "--- a\n+++ b")
 
@@ -125,6 +136,80 @@ class AuthorTest(unittest.TestCase):
         with patch.object(author, "urlopen", side_effect=http_err):
             with self.assertRaisesRegex(ValueError, "HTTP 429 \\(rate limited\\)"):
                 author.request_candidate("p", [], "k")
+
+    def test_stream_keeps_final_content_and_usage_beyond_old_limit(self):
+        def chunk(delta, finish=None):
+            return {"model": author.MODEL, "id": "req-2", "choices": [
+                {"delta": delta, "finish_reason": finish}
+            ]}
+
+        usage = {"completion_tokens": 20_000}
+        output = "+<li>Item</li>\n" * 3000
+        response = _stream(
+            chunk({"reasoning_content": "internal"}),
+            chunk({"content": output}),
+            chunk({"content": "+</ul>"}, "stop"),
+            {"model": author.MODEL, "choices": [], "usage": usage},
+        )
+        with patch.object(author, "urlopen", return_value=response) as send:
+            result = author.request_candidate("brief", [], "key")
+        body = json.loads(send.call_args.args[0].data)
+        self.assertTrue(body["stream"])
+        self.assertTrue(body["stream_options"]["include_usage"])
+        self.assertEqual(result, {"model": author.MODEL, "request_id": "req-2",
+                                  "usage": usage, "output": output + "+</ul>"})
+
+    def test_cli_length_reports_budget_and_retry_without_emitting_partial_output(self):
+        brief = self.root / "brief.md"
+        brief.write_text("Build a list", encoding="utf-8")
+        for limit in (16_384, 262_144):
+            with self.subTest(limit=limit):
+                response = _stream(
+                    {"model": author.MODEL, "choices": [
+                        {"delta": {"content": "partial"}, "finish_reason": "length"}]},
+                    {"model": author.MODEL, "choices": [], "usage": {"completion_tokens": limit}},
+                )
+                with (
+                    patch.object(sys, "argv", ["author.py", str(brief), "--max-completion-tokens", str(limit)]),
+                    patch.object(sys, "stderr", io.StringIO()) as err,
+                    patch.object(sys, "stdout", io.StringIO()) as out,
+                    patch.object(author, "read_key", return_value="key"),
+                    patch.object(author, "urlopen", return_value=response) as send,
+                ):
+                    self.assertEqual(author.main(), 1)
+                send.assert_called_once()
+                self.assertEqual(json.loads(send.call_args.args[0].data)["max_completion_tokens"], limit)
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("partial", err.getvalue())
+                self.assertIn("length", err.getvalue())
+                self.assertIn(f"max_completion_tokens={limit}", err.getvalue())
+                self.assertIn(f", completion_tokens={limit}", err.getvalue())
+                if limit == 262_144:
+                    self.assertIn("Split", err.getvalue())
+                else:
+                    self.assertIn("--max-completion-tokens 262144", err.getvalue())
+
+    def test_rejects_out_of_range_budgets_before_sending(self):
+        with patch.object(author, "urlopen") as send:
+            for limit in (0, -1, 262_145):
+                with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "262144"):
+                    author.request_candidate("brief", [], "key", max_completion_tokens=limit)
+            send.assert_not_called()
+
+    def test_stream_without_stop_cannot_return_a_partial_candidate(self):
+        response = _stream({"model": author.MODEL, "choices": [{"delta": {"content": "partial"}}]})
+        with patch.object(author, "urlopen", return_value=response):
+            with self.assertRaisesRegex(ValueError, "did not complete"):
+                author.request_candidate("brief", [], "key")
+
+    def test_stream_rejects_provider_error_after_content(self):
+        response = _stream(
+            {"model": author.MODEL, "choices": [{"delta": {"content": "partial"}}]},
+            {"error": {"message": "rate limited"}},
+        )
+        with patch.object(author, "urlopen", return_value=response):
+            with self.assertRaisesRegex(ValueError, "rate limited"):
+                author.request_candidate("brief", [], "key")
 
     def test_main_sends_no_muds_shared_design_bar(self):
         brief = self.root / "brief.md"

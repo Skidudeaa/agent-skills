@@ -22,7 +22,9 @@ python3 ~/.agents/skills/visual-frontend/author.py "$brief" \
   --image "$clean_crop" --image "$tagged_crop" > "$run_dir/m4.json"
 ```
 
-The Python launcher sends the brief, the design rubric and the supplied images directly to MiniMax's API. Read `output` in the resulting JSON. If M4 needs more source, supply the missing excerpt and rerun. Check a returned patch against the actual files and integrate it in the project's normal frontend path. Preserve the user's workflow and resolve any changes in the owning layer. Keep the requested depth and reading order visible at normal size.
+The Python launcher sends the brief, the design rubric and the supplied images directly to MiniMax's API. It streams the response internally and prints one JSON object after M4 finishes. Read `output` in that object. If M4 needs more source, supply the missing excerpt and rerun. Check a returned patch against the actual files and integrate it in the project's normal frontend path. Preserve the user's workflow and resolve any changes in the owning layer. Keep the requested depth and reading order visible at normal size.
+
+The default completion limit is 131,072 tokens. Use `--max-completion-tokens` to set a limit from 1 to 262,144. If M4 stops with `length`, keep the brief intact and retry with `--max-completion-tokens 262144`. At that maximum, split the work into separate patches while preserving the requested features. The launcher discards incomplete output and never retries automatically.
 
 On macOS and Linux, the launcher reads `MINIMAX_API_KEY` or the owner-only file at `~/.config/visual-frontend/minimax-api-key`. The MiniMax API key applies to authoring. Eye's existing ChatGPT sign-in applies to independent review. The launcher checks the effective model in the API response. If M4 is unavailable, report the provider error with the candidate still pending. [MiniMax API documentation](https://platform.minimax.io/docs/api-reference/text-chat-openai)
 
