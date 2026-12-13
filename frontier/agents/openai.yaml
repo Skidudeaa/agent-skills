@@ -1,0 +1,5 @@
+interface:
+  display_name: "Frontier"
+  short_description: "Find a new model's real limit in this project and log it"
+policy:
+  allow_implicit_invocation: false
