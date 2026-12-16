@@ -8,7 +8,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 OLD = {"audit-file", "audit-file-connections", "audit-file-local", "audit-file-resolve-unverified"}
-CURRENT = {"audit-file", "audit-file-connections", "audit-file-resolve-unverified"}
+CURRENT = {"audit-file", "audit-file-connections", "audit-file-resolve"}
 
 
 class AuditCommands(unittest.TestCase):

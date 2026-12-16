@@ -1,5 +1,5 @@
 ---
-name: audit-file-resolve-unverified
+name: audit-file-resolve
 description: Resolve open single-file audit questions, challenge patch safety and identify owner decisions. Use for resolve audit or verification of prior findings.
 ---
 

@@ -9,7 +9,7 @@ Use the first file in `$ARGUMENTS` or the prior audit's target. Flag extras. Rea
 
 - **Local** (default) — only the review below.
 - **Connections** — go straight to [audit-file-connections](../audit-file-connections/SKILL.md).
-- **Resolve** — go straight to [audit-file-resolve-unverified](../audit-file-resolve-unverified/SKILL.md).
+- **Resolve** — go straight to [audit-file-resolve](../audit-file-resolve/SKILL.md).
 - **Full** — run all three in order, even if local is clean. Keep intermediate notes private. Report once, including coverage and material reversals.
 
 ## Local
