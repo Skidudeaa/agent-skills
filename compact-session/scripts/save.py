@@ -15,6 +15,34 @@ import tempfile
 from capture_state import capture
 
 
+def find_checkpoint(root, session):
+    """Select by capture time within this worktree and session. Ties are ambiguous."""
+    store = root / ".compact-session"
+    if store.is_symlink() or not store.is_dir():
+        return None
+    matches = []
+    for directory in store.iterdir():
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        meta = directory / "meta.json"
+        state = directory / "state.md"
+        if meta.is_symlink() or not meta.is_file() or state.is_symlink() or not state.is_file():
+            continue
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            if data["session_id"] != session or data["workspace"] != str(root):
+                continue
+            captured = datetime.fromisoformat(data["captured_at"].replace("Z", "+00:00"))
+            if captured.tzinfo is not None:
+                matches.append((captured, state))
+        except (KeyError, OSError, TypeError, ValueError, AttributeError):
+            continue
+    matches.sort(reverse=True)
+    if not matches or (len(matches) > 1 and matches[0][0] == matches[1][0]):
+        return None
+    return matches[0][1]
+
+
 def sections_of(record):
     """Check the envelope. The author checks the evidence and the next move."""
     sections = {}
@@ -56,7 +84,7 @@ def read_saved(path):
     path = Path(path)
     content = path.read_bytes()
     meta = json.loads(path.with_name("meta.json").read_text(encoding="utf-8"))
-    if not isinstance(meta, dict) or meta.get("format") != 1:
+    if not isinstance(meta, dict) or meta.get("format") not in (1, 2):
         raise ValueError("unrecognized checkpoint metadata; inspect the Markdown directly")
     if not isinstance(meta.get("watch"), list) or not all(isinstance(p, str) for p in meta["watch"]):
         raise ValueError("invalid watch list in checkpoint metadata")
@@ -99,6 +127,8 @@ def git(*args):
 def publish(args, record):
     sections = sections_of(record)
     prior, earlier = read_saved(args.prior) if args.prior else ({}, {})
+    if prior.get("session_id") and not (args.session_id or args.unbound):
+        raise ValueError("prior checkpoint is session-bound. Pass the current --session-id or explicitly use --unbound")
     record = merge_record(sections, earlier, args.resolve)
     cwd = Path.cwd()
     git_root = git("rev-parse", "--show-toplevel")
@@ -153,7 +183,7 @@ def publish(args, record):
     target = directory / "state.md"
     content = "\n".join(header) + "\n\n" + record.rstrip() + "\n"
     meta = {
-        "format": 1,
+        "format": 2,
         "workspace": str(root),
         "git": bool(git_root),
         "captured_at": captured_at,
@@ -186,8 +216,12 @@ def main():
     parser.add_argument("--watch", action="append", metavar="FILE", help="Git root-relative file relevant to Next; repeatable")
     parser.add_argument("--prior", type=Path, help="earlier state.md for this task")
     parser.add_argument("--resolve", action="append", default=[], metavar="KEY", help="retire or replace a superseded prior Keep fact")
-    parser.add_argument("--session-id", help="active host's own session identifier for optional hooks")
+    binding = parser.add_mutually_exclusive_group()
+    binding.add_argument("--session-id", help="current hook's host:session identifier")
+    binding.add_argument("--unbound", action="store_true", help="save for manual resume by path only")
     args = parser.parse_args()
+    if args.session_id is not None and not re.fullmatch(r"(?:claude|codex|antigravity):[A-Za-z0-9_.-]{1,160}", args.session_id):
+        parser.error("use the current hook's exact --session-id host:identifier")
     if len(args.slug) > 64 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args.slug):
         parser.error("use up to 64 lowercase letters, digits and separating hyphens")
     try:

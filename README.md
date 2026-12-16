@@ -81,7 +81,7 @@ If `gh` is missing, install it with `brew install gh`, then run `gh auth login`.
 
 ## Using a skill
 
-To compact ongoing work, enter `/compact-session` in Claude Code or Antigravity, or `$compact-session` in Codex. Follow the [command for your host](compact-session/references/hosts.md). The skill saves a self-contained Markdown file under `.compact-session/` in the working tree, with exact Git evidence alongside it. A fresh agent with the same checkout can also take over with `Read <checkpoint path> and continue.` For project-specific automation, see the [hook configurations](compact-session/references/harness-hooks.md).
+To compact ongoing work, enter `/compact-session` in Claude Code or Antigravity, or `$compact-session` in Codex. Follow the [command for your host](compact-session/references/hosts.md). The skill saves a self-contained Markdown file under `.compact-session/` in the working tree, with exact Git evidence alongside it. A fresh agent with the same checkout can also take over with `Read <checkpoint path> and continue.` The [optional hooks](compact-session/references/harness-hooks.md) can recover a lost checkpoint path by session ID. After automatic compaction without a checkpoint, they report Git state and can offer a read-only command to recover recent user instructions from that conversation.
 
 **Claude Code:**
 - Type `/feature-forensics` followed by what you want.

@@ -217,10 +217,13 @@ def capture(workspace, paths):
     untracked = {os.fsdecode(name) for name in others.split(b"\0")[:-1]}
     for path, entry in entries.items():
         file = root / path
-        if path in untracked or entry["status"] == "unmerged":
-            if path in untracked:
-                entry["status"] = "untracked"
-            entry["local"] = _local(file)
-        elif path not in indexed and os.path.lexists(file):
-            entry.update(status="ignored", local=_local(file))
+        # Git may suppress a tracked edit (assume-unchanged, skip-worktree,
+        # or a clean filter). Check actual bytes independently of the patch.
+        local = _local(file)
+        if path in untracked:
+            entry["status"] = "untracked"
+        elif path not in indexed and local:
+            entry["status"] = "ignored"
+        if local or entry["status"] == "unmerged":
+            entry["local"] = local
     return state

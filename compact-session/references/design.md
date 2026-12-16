@@ -10,7 +10,13 @@
 
 `changes.json` stores a record for each watched file. A hunk's `old` and `new` values are Git's zero-context line ranges in `[start, count]` form. Staged ranges compare HEAD to the index. Unstaged ranges compare the index to the working tree. The digest also changes when someone edits the same lines again. For parseable Python, the helper reads the corresponding side of each hunk to identify qualified symbols. For other languages a recognizable declaration in Git's hunk heading can supply `git_context`. Coordinates remain available when symbol information is missing. The file contains the evidence needed to detect drift. Moving the actual source edits to another checkout is a separate operation.
 
-## What was exercised
+Format 2 fingerprints the actual bytes and file kind of watched tracked files independently of Git diffs. This catches an edit hidden by `git update-index --assume-unchanged`. A watched symlink covers the link target string only. The validator still accepts format 1 and identifies its narrower coverage. An empty watch list checks workspace and Git identity only.
+
+## Local verification, 2026-12-15
+
+All 25 tests passed on Python 3.9.6 and 3.15.2. In temporary repositories the configured Mac Codex and Claude Code commands received simulated startup, compaction and resume events. Both found the second session-bound capture, recorded pre-compaction evidence, reported a match, then detected an edit and a corrupted record. The standalone recovery command also located the two user messages in the active Codex transcript. These checks exercised the linked scripts and hook protocols. They did not trigger a native chat compaction or test another machine.
+
+## Earlier trials
 
 Local synthetic runs on 2026-12-02 covered native compaction and continuation in Claude Code 2.1.334, Codex CLI 0.171.0-alpha.13.2 and Antigravity CLI 1.5.21. Claude emitted a manual compact boundary and recovered the file path from the compacted conversation. Codex emitted a completed compaction event through its app-server interface, restarted, resumed the persisted thread with the explicit path, and read the record as its first tool action. Antigravity accepted the trailing continuation prompt on its interactive `/compact` command. All three resumed the recorded edit and passed their fixture tests. Desktop and IDE UIs were outside these runs.
 
@@ -36,6 +42,6 @@ When this work finished, the Mac, the droplet and GitHub were on the same commit
 
 The `afterburn-3.0` branch still exists on GitHub and on the droplet, fully merged, so deleting it loses nothing.
 
-Not yet verified:
-- **Codex hooks** are not installed. Codex does read a user-level `~/.codex/hooks.json`: the Mac's existing one is trusted under `[hooks.state]` in `~/.codex/config.toml`.
+At that time:
+- **Codex hooks** were not installed. Codex does read a user-level `~/.codex/hooks.json`: the Mac's existing one is trusted under `[hooks.state]` in `~/.codex/config.toml`.
 - **The path where a checkpoint covers the compaction** has not been observed through a real `/compact` in Claude Code. The unit tests cover it, and the 2026-12-02 trials compacted natively.

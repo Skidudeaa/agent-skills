@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from capture_state import capture
-from save import anchors, git, read_saved
+from save import anchors, find_checkpoint, git, read_saved
 
 
 def compare(path):
@@ -35,20 +35,37 @@ def compare(path):
             changes.append(f"{field}: {old[field]} -> {now[field]}")
     for name, saved in old["paths"].items():
         current = now["paths"][name]
+        if meta["format"] == 1 and saved["status"] == "tracked":
+            # Older captures only measured Git's view of tracked files.
+            current.pop("local", None)
         layers = sorted(k for k in saved.keys() | current.keys() if saved.get(k) != current.get(k))
         if layers:
             changes.append(f"{name}: {', '.join(layers)} changed")
     scope = "branch, HEAD and " if meta["git"] else ""
-    return changes, f"{scope}{len(old['paths'])} watched path(s) match"
+    message = f"{scope}{len(old['paths'])} watched path(s) match"
+    if not old["paths"]:
+        message += " (no file contents checked)"
+    elif meta["format"] == 1 and meta["git"]:
+        message += " (legacy capture, tracked files checked via Git only)"
+    return changes, message
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-resume", type=Path, metavar="STATE.MD", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--check-resume", type=Path, metavar="STATE.MD")
+    source.add_argument("--session-id", metavar="HOST:ID", help="locate and check this session's latest checkpoint")
     args = parser.parse_args()
     try:
-        changes, message = compare(args.check_resume)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        path = args.check_resume
+        if path is None:
+            root = Path(git("rev-parse", "--show-toplevel") or Path.cwd()).resolve()
+            path = find_checkpoint(root, args.session_id)
+            if path is None:
+                raise ValueError("no unique checkpoint for this session and workspace")
+            print(path)
+        changes, message = compare(path)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(f"Could not validate checkpoint: {exc}", file=sys.stderr)
         return 2
     if changes:

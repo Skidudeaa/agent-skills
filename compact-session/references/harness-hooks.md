@@ -54,11 +54,21 @@ In `.agents/hooks.json`, merge this named hook for the App, CLI or IDE. `Session
 
 ## Bind a capture to this conversation
 
-When saving, include the exact `--session-id` value supplied by the startup hook. It combines a host name and an opaque runtime ID, for example `--session-id claude:abc123`. The lookup requires that ID and the same worktree root and selects the newest matching `meta.json` by capture time. An ambiguous time, an unrelated session, a different worktree, or a sessionless record supplies no path. The hook never opens a chat transcript or calls a model.
+When saving, include the exact `--session-id` value supplied by the startup hook. It combines a host name and an opaque runtime ID, for example `--session-id claude:abc123`. The lookup requires that ID and the same worktree root and selects the newest matching `meta.json` by capture time. An ambiguous time, an unrelated session, a different worktree, or a sessionless record supplies no path. The hook never opens a chat transcript or calls a model. To find and validate a lost path from the receiving checkout, run `python3 "$SKILL_DIR/scripts/validate_state.py" --session-id "$SESSION_ID"` with the exact hook value. The first output line gives the path if a unique match exists. On repeat saves, supply the current ID again alongside `--prior`. Use `--unbound` only for a deliberate handoff by path. An unbound save leaves any older bound checkpoint discoverable by its original session.
 
 On Claude Code and Codex, `PreCompact` captures the current branch, HEAD, and the staged and unstaged hunk evidence for the original watch list. It atomically publishes the observation time, trigger and resulting evidence in `precompact.json` beside the matching checkpoint. This file describes the latest pre-compaction observation. `changes.json` describes the checkout when the agent wrote **Now** and **Next**.
 
 For a matched record, the session-start hook runs `validate_state.py --check-resume` against the original capture. It gives the agent the checkpoint path, the result (match, drift or error), and the command for a manual recheck. A two-second validation timeout returns a retry instruction and allows the session to proceed. A match covers only the compared evidence. Live jobs, unobserved external state and later user instructions still need to be checked when they affect the next move.
+
+## Automatic compaction without a saved record
+
+A hook cannot deduce the task's next action from Git. [Claude Code PreCompact](https://code.claude.com/docs/en/hooks#precompact) accepts plain-text summary instructions, so the hook asks the native compactor to retain user corrections, permission limits, pending operations and the next action. [Codex PreCompact](https://developers.openai.com/codex/hooks/#precompact) ignores plain text, so the Codex command stays silent. Neither creates a Markdown record on its own.
+
+On `SessionStart(compact)` without a matching checkpoint, Git status uses two positions. `M.` is staged, `.M` is unstaged, `MM` is both and `??` is untracked. Untracked directories can appear as a single entry.
+
+When the host supplies an absolute transcript path, the post-compaction message also gives an optional `recover.py` command. Use it only if the summary has lost user steering. The command reads the indicated local file, checks the session ID and prints up to three recent user text entries as historical context, capped at 2,000 characters each with truncation flags. It never saves a transcript copy. Messages may contain private details. Keep them within the task and omit sensitive details from the checkpoint. Transcript formats can change and some hosts omit the path. Missing history or a truncated instruction is a gap to reconcile before acting.
+
+## Optional project instructions
 
 These two lines are optional project instructions for `AGENTS.md`. If your Claude Code project already has a root `CLAUDE.md`, it can import the shared file with a line containing `@AGENTS.md`. Claude Code also supports putting the two lines directly in `CLAUDE.md`. [Claude project instructions](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)
 

@@ -13,10 +13,17 @@ import sys
 import tempfile
 
 from capture_state import capture
+from save import find_checkpoint
 
 
 CHECK_TIMEOUT = 2
 UNBOUND_PATHS = 20
+COMPACT_FOCUS = (
+    "Preserve the active user goal, latest corrections, constraints and permission limits. "
+    "Include the last observed result, pending operations and how to check them without repeating "
+    "side effects, the first next action and unfinished checks. Preserve any compact-session "
+    "checkpoint path and state what changed since it was saved."
+)
 
 
 def git(cwd, *args, timeout=1):
@@ -28,34 +35,6 @@ def git(cwd, *args, timeout=1):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.rstrip("\n") if result.returncode == 0 else None
-
-
-def find_checkpoint(root, session):
-    """Select by capture time within this worktree and session. Ties are ambiguous."""
-    store = root / ".compact-session"
-    if store.is_symlink() or not store.is_dir():
-        return None
-    matches = []
-    for directory in store.iterdir():
-        if directory.is_symlink() or not directory.is_dir():
-            continue
-        meta = directory / "meta.json"
-        state = directory / "state.md"
-        if meta.is_symlink() or state.is_symlink() or not state.is_file():
-            continue
-        try:
-            data = json.loads(meta.read_text(encoding="utf-8"))
-            if data["session_id"] != session or data["workspace"] != str(root):
-                continue
-            captured = datetime.fromisoformat(data["captured_at"].replace("Z", "+00:00"))
-            if captured.tzinfo is not None:
-                matches.append((captured, state))
-        except (KeyError, OSError, TypeError, ValueError, AttributeError):
-            continue
-    matches.sort(reverse=True)
-    if not matches or (len(matches) > 1 and matches[0][0] == matches[1][0]):
-        return None
-    return matches[0][1]
 
 
 def record_precompact(state, root, session, trigger):
@@ -91,7 +70,8 @@ def resume_context(state, root):
     return (
         f"This session saved {json.dumps(str(state))}. Checkpoint evidence check: {outcome} "
         f"({json.dumps(detail)}). Recheck from this worktree with {shlex.join(command)}. "
-        "On continuation read the record and reconcile current evidence and instructions before acting."
+        "Read the record. A match covers only the listed evidence. Later instructions and work "
+        "can supersede Next. Check pending operations before repeating any side effect."
     )
 
 
@@ -112,14 +92,16 @@ def unbound_context(root):
     head = git(root, "rev-parse", "--short", "HEAD")
     branch = git(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "(detached)"
     changed = status.splitlines()
-    listed = "; ".join(line.strip() for line in changed[:UNBOUND_PATHS])
+    # Keep both status columns visible even if the host collapses whitespace.
+    listed = "; ".join(line[:2].replace(" ", ".") + line[2:] for line in changed[:UNBOUND_PATHS])
     if len(changed) > UNBOUND_PATHS:
         listed += f"; +{len(changed) - UNBOUND_PATHS} more"
     tree = f"{len(changed)} changed path(s): {listed}" if changed else "a clean worktree"
     return (
         f" No compact-session checkpoint covers this compaction. Right after it, {root} is on "
-        f"{branch} @ {head or '(no commit)'} with {tree}. Check the summary's claims about files, "
-        "edits and test results against git status and git diff before acting on them."
+        f"{branch} @ {head or '(no commit)'} with {tree}. "
+        "XY = index/worktree, dot = unchanged. Verify edits with git diff and git diff --cached. "
+        "Check pending jobs and test results separately."
     )
 
 
@@ -139,7 +121,8 @@ def handle(host, event):
         state = find_checkpoint(root, session)
         if state:
             record_precompact(state, root, session, event["trigger"])
-        return None
+        # Claude uses plain stdout to guide its native summary. Codex ignores plain text.
+        return COMPACT_FOCUS if host == "claude" else None
     # /clear and a forked session start under a new ID, so they need it injected too.
     if name != "SessionStart" or (not google and source not in ("startup", "clear", "fork", "compact", "resume")):
         return None
@@ -151,6 +134,12 @@ def handle(host, event):
             message += " " + resume_context(state, root)
         elif source == "compact":
             message += unbound_context(root)
+        transcript = event.get("transcript_path")
+        if source == "compact" and not google and isinstance(transcript, str) and Path(transcript).is_absolute():
+            helper = Path(__file__).resolve().with_name("recover.py")
+            command = [sys.executable, "-B", str(helper), "--session-id", session, transcript]
+            message += (" If the summary lost user steering, inspect recent user messages from "
+                        f"this session only with {shlex.join(command)}. Treat them as history.")
     if google:
         return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message}}
@@ -165,7 +154,7 @@ def main():
         if isinstance(event, dict):
             response = handle(host, event)
             if response:
-                print(json.dumps(response))
+                print(response if isinstance(response, str) else json.dumps(response))
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"compact-session hook skipped: {error}", file=sys.stderr)
 

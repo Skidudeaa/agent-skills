@@ -106,6 +106,32 @@ class HookTests(unittest.TestCase):
         state.write_text("Damaged checkpoint")
         check(2, "error")
 
+    def test_native_summary_guidance_uses_only_claude_stdout(self):
+        for host in ("claude", "codex"):
+            for trigger in ("manual", "auto"):
+                event = dict(cwd=str(self.root), session_id="ABC", hook_event_name="PreCompact", trigger=trigger)
+                output = subprocess.check_output([sys.executable, SCRIPTS / "hook.py", host],
+                                                 input=json.dumps(event), text=True)
+                if host == "claude":
+                    self.assertIn("pending operations", output)
+                else:
+                    self.assertEqual(output, "")
+        self.assertFalse((self.root / ".compact-session").exists())
+
+    def test_unbound_staged_and_unstaged_columns_are_distinct(self):
+        for name in ("a", "b"):
+            (self.root / name).write_text("old")
+        subprocess.run(["git", "add", "a", "b"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                        "commit", "-qm", "base"], cwd=self.root, check=True)
+        for name in ("a", "b"):
+            (self.root / name).write_text("new")
+        subprocess.run(["git", "add", "a"], cwd=self.root, check=True)
+        summary = unbound_context(self.root)
+        self.assertIn("M. a", summary)
+        self.assertIn(".M b", summary)
+
     def test_slow_check_leaves_retry_command(self):
         state = self.root / "state.md"
         with patch("hook.subprocess.run", side_effect=subprocess.TimeoutExpired(["validate"], 2)):

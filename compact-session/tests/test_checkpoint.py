@@ -1,6 +1,7 @@
 """Exercise capture, repeated compaction and resume through the actual CLI."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -70,6 +71,50 @@ class CheckpointTests(unittest.TestCase):
         self.assertIn("packet.py", drift.stdout)
         first.with_name("changes.json").write_text("{}")
         self.assertEqual(self.run_script("validate_state.py", "--check-resume", first).returncode, 2)
+
+    def test_repeat_requires_current_binding_and_lookup_follows_the_new_cut(self):
+        first = self.save(FIRST, "--session-id", "codex:a")
+        missing = self.run_script("save.py", "packet", "--prior", first, record=SECOND)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("--session-id", missing.stderr)
+        second = self.save(SECOND, "--prior", first, "--session-id", "codex:a")
+        other = self.save(SECOND, "--prior", second, "--session-id", "claude:a")
+        self.save(SECOND, "--prior", second, "--unbound")
+        for session, expected in (("codex:a", second), ("claude:a", other)):
+            check = self.run_script("validate_state.py", "--session-id", session)
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertEqual(check.stdout.splitlines()[0], str(expected))
+            self.assertIn("no file contents checked", check.stdout)
+        unknown = self.run_script("validate_state.py", "--session-id", "codex:b")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertNotIn("state.md", unknown.stdout)
+        invalid = self.run_script("save.py", "packet", "--session-id", "a", record=FIRST)
+        self.assertNotEqual(invalid.returncode, 0)
+
+    def test_tracked_bytes_detect_git_hidden_edits_and_legacy_records_still_validate(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+        git("init", "-q")
+        target = self.root / "file"
+        target.write_text("original")
+        git("add", "file")
+        git("update-index", "--assume-unchanged", "file")
+        state = self.save(FIRST, "--watch", "file")
+        target.write_text("replacement")
+        drift = self.run_script("validate_state.py", "--check-resume", state)
+        self.assertEqual(drift.returncode, 1, drift.stderr)
+        self.assertIn("file: local changed", drift.stdout)
+        target.write_text("original")
+        meta = json.loads(state.with_name("meta.json").read_text())
+        evidence = json.loads(state.with_name("changes.json").read_text())
+        del evidence["paths"]["file"]["local"]
+        raw = json.dumps(evidence).encode()
+        state.with_name("changes.json").write_bytes(raw)
+        meta.update(format=1, changes_sha256=hashlib.sha256(raw).hexdigest())
+        state.with_name("meta.json").write_text(json.dumps(meta))
+        legacy = self.run_script("validate_state.py", "--check-resume", state)
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertIn("Git only", legacy.stdout)
 
     def test_bad_metadata_is_a_validation_error(self):
         first = self.save(FIRST)
