@@ -1,0 +1,4 @@
+interface:
+  display_name: "Unreasonable Expectations"
+  short_description: "Start with delusionally grand expectations. Test the leap."
+  default_prompt: "Use $unreasonable to pursue the outcome you’d be embarrassed to promise. Assume you saw it work, try what you would have ruled out, and show me what holds up."
