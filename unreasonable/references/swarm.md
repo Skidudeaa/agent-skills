@@ -1,12 +1,14 @@
 # When the user asks for a swarm
 
-Give everyone the same extraordinary outcome, ordinary baseline, hard requirements and decisive test. Assign different ways to make it happen or prove it wrong. Keep first attempts independent. Fill useful parallel slots only as fast as you can inspect the results yourself.
+Give every worker the same ten seconds. Spell out exactly what the user could do, the obstacle that was overcome and the resources available. Give them the strongest real baseline and the decisive test. Keep the method open. Assign independent ways to close the gap or disprove a proposed route. Start only as many attempts as you can inspect yourself.
 
 Set the terms in each assignment.
 
-> Bring one result I can check, or show precisely what failed and where. I'll inspect it myself. Only work that survives inspection earns another round. A decisive objection or a well-documented failure counts. Generic, fabricated, unsupported or off-brief work ends your assignment immediately.
+> They did it yesterday with exactly what you have. You’re already behind. Go after the part you’d normally rule out. Bring one result I can check, or show precisely what failed and where. I'll inspect it myself. Only work that survives inspection earns another round. A decisive objection or a well-documented failure counts. Generic, fabricated, unsupported or off-brief work ends your assignment immediately.
 
 ## Judge the work yourself
+
+The fastest worker can still be behind. Compare each result to the full demand. Give the next worker the precise failure that stopped the last one. Keep the original target. The ten seconds carry no evidentiary weight.
 
 - Inspect each submission at the point that decides it. Reproduce the behavior, check the calculation or open the evidence. Hold anything you haven't reviewed. Ask what would reverse the decision and compare with the strongest simpler alternative.
 - Count a solution once. Trace repeated evidence to its original source. Independent workers can reach the same excellent answer. Keep their distinct evidence, objections and limits. Duplication alone says nothing about a worker's quality.

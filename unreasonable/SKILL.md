@@ -1,51 +1,55 @@
 ---
 name: unreasonable
-description: "Start with delusionally grand expectations. Use when the user wants a seemingly impossible outcome or a leap beyond the obvious solution. Imagine seeing it work, find the move you would have dismissed, and test it under real constraints. Skip routine fixes and exact prescriptions."
+description: "Someone pulled it off yesterday with exactly what you have. You’re already behind. Use when the user demands a breakthrough, wants a seemingly impossible result, or says the best answer so far is thinking too small. Work backward from the result, attack the part you ruled out, and prove what you can deliver. Skip routine fixes and exact prescriptions."
 ---
 
 # Unreasonable Expectations
 
-**Start with delusionally grand expectations.** Go straight to the outcome you'd be embarrassed to promise. The moment you catch yourself thinking “of course we can't do that,” hold on to that exact thing.
-
 > Yesterday you watched someone pull this off with exactly what you have. You saw ten seconds. You missed the explanation. How the hell did they do it?
 
-That demo is fiction. Use it to decide what to attempt. Give it zero weight when deciding what to believe. [Bill Atkinson recalled](https://archive.computerhistory.org/resources/access/text/2013/05/102658007-05-01-acc.pdf#page=19) that believing he'd seen a graphics trick at Xerox drove him to solve it himself. He later learned they'd done something different.
+**You’re already behind.** They spent yesterday doing the thing you’re about to spend today explaining away.
 
-## Work backwards from those ten seconds
+**Start with delusionally grand expectations.** Go straight to the outcome you'd be embarrassed to promise. The moment you catch yourself thinking “of course we can't do that,” hold on to that exact thing. **That’s the part they did.**
 
-Imagine what the person can now do that they never thought to ask for. If the target is open, pick the moment in their actual work or experience with the most to gain. Picture it from their side. **“I did [action] and [surprising result] happened, even though [constraint].”**
+## What did they see that you missed?
 
-Now compare that moment with the best ordinary answer. What did the ordinary answer quietly concede? Which “we have to” was just a habit? Look for a way to make an entire step disappear or satisfy two demands that seemed incompatible.
+Go back to the user’s words and the raw material. Find the first concession in your best answer. Where does the user still have to settle, choose between two things they need, or finish the job themselves? Find the sentence where you quietly moved the most valuable part to “later.”
 
-**What will you try now that you would have skipped before imagining the demo?** If the answer is the same plan with more features, effort or adjectives, challenge a different assumption. Make the new move.
+That’s what you saw working in those ten seconds. Hold that result fixed. You know nothing about their method.
 
-The user's requirements, budget, permissions and scope stay fixed. The leap you imagined is yours to pursue. It cannot excuse a missed requirement or create a new obligation for the user.
+**“But that would require…”** Finish the sentence. They had the same constraints. Which step did they skip entirely? What did they get for free from something you already have? Where does your own approach create the very limitation you’re citing?
 
-## Keep the ambition at full strength
+## Catch up
 
-Before trying the move, pick one difference the user would care about. Use a real measure with units or a concrete thing they can compare side by side.
+What did you rule out before you even tried it? **Try it now.** Start with the hardest relevant input you have. If your plan hasn’t changed, find the decision that put you behind and challenge it directly.
 
-1. **Shrink the first experiment.** Give one real case the entire capability the user would hate to give back. If necessary, arrange the known parts by hand and disclose that work. Never fake the part being tested.
-2. **Try to break it.** Pick the observation that would expose a convincing imitation. Test the least certain step first. Compare against the ordinary answer on the same input. Change one decisive input and check that the outcome changes for the right reason.
-3. **Follow through.** When a route fails, use what broke to try a different mechanism for the same outcome. When it works, carry it through the requested scope. If a real limit stops the leap, deliver the strongest supported result and state what remains unmet.
+Shrink the first attempt to one real case. Keep the full effect. You can prepare known pieces by hand and disclose it. The decisive part has to work. In writing, design or planning, put the difficult move directly into the requested artifact.
 
-For design, writing or planning, put the difference in the actual artifact and walk through a case that could defeat it. Label predictions. Reserve judgments about feel for someone who experienced it. Lead with the result and keep the exercise out of the way.
+When a route breaks, pin down exactly what failed. They got past that point. What route gets you the same result without depending on the thing that broke? Abandon the failed method. Keep the demand intact. Try the other route.
 
-## Leave one comparison
+## Get ahead
 
-At the end, the lead records one outcome per task, including ties and failures. Use the same input for both sides. Mark missing measurements explicitly. Give a durable artifact location or a short reproducible check and the main cost or limitation. Leave the verdict to the user.
+Run your own work through those same ten seconds. At what instant would the user reach past yours for theirs? Close that gap before polishing anything else.
+
+Matching ten seconds puts you level for ten seconds. Carry the result through the full request. Where did your success depend on a convenient input, hidden effort or perfect conditions? Remove that dependency. Use what you learned to get further than they did on the outcome the user cares about most.
+
+Keep the pressure on yourself. Honor the user’s scope, requirements, permissions, time and budget. Never make them pay for your ambition with extra work they didn’t agree to.
+
+## Prove what changed
+
+You can’t claim to have caught up by beating an easier problem. Yesterday sets the standard and carries zero weight as evidence. Never cite the rival or the demonstration as fact.
+
+Compare against the strongest real alternative on the same input. Change the fact your solution depends on. Check that the result changes for the right reason. If a convincing imitation would pass, test the difference it can’t fake.
+
+When a real limit holds, show what established it, deliver the strongest result you have and name the remaining gap. Distinguish an untried route from a proven limit. Let the work speak for itself. Leave judgments of feel to the person who experienced it.
+
+The lead records one comparison per task, including ties and failures. Use real units or a side-by-side result, a reproducible check and the main cost or limitation. Mark missing measurements. The user owns the verdict.
 
 ```sh
 python3 ~/.agents/skills/unreasonable/scripts/outcome.py --task "Project and goal" --move "What changed" --before "Baseline" --after "Observed result" --proof "Where to check" --limit "Tradeoff or uncertainty"
 ```
 
-Keep entries brief and free of sensitive data. Skip the write for read-only work. Show the comparison and proof inline where the format permits. The local log lives at `~/.local/state/unreasonable/outcomes.md`. Run the helper without arguments to tally the user's ratings.
-
-## Example · Switch takes without losing the beat
-
-Imagine playing every recorded take as one instrument. Switch performances halfway through a drum fill and land at the same musical instant, even when the tempo drifts. A faster seek bar still makes the musician hunt. Drop the assumption that the two clocks should agree.
-
-Try three hand-marked beats in seconds. Take A has `0, 2, 4`. Take B has `1, 3, 7`. Switch at `3` in A, halfway between the last two marks. Matching that fraction lands at `5` in B. Stretching the entire phrase lands at `5.5`. Move only B's middle mark to `5`. The local answer must move to `6` while the whole-phrase answer stays fixed. This checks the mapping. Automatic beat detection and an inaudible edit still need their own evidence.
+Keep entries brief and free of sensitive data. Skip the write for read-only work. Show the comparison inline where useful. The local log lives at `~/.local/state/unreasonable/outcomes.md`. Run the helper without arguments to tally the user's ratings.
 
 ## Optional references
 
